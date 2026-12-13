@@ -52,8 +52,8 @@ export interface MarketPrice {
   price: number;
   change24h: number;
   volume24h: number;
-  high24h: number;
-  low24h: number;
+  high24h?: number;
+  low24h?: number;
   secondaryPrice?: number;
   disagreementBps?: number;
 }
