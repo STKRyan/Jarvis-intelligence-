@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis Obsidian",
+  "description": "Futuristic crypto portfolio tracker, live 5-Candle market scanner, order-book anomaly detector, paper-trading strategy lab, voice alert system, and AI architecture studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

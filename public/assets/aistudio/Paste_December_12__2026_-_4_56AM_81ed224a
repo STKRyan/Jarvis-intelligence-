@@ -1,0 +1,866 @@
+Jarvis 3.0 — The complete trading intelligence rebuild
+
+The goal should be bigger than simply giving Gemini the old Jarvis instructions.
+
+Jarvis 3.0 needs to inherit the experience of every previous bot, understand why their calls worked or failed, learn from markets it has never personally traded, and continuously improve without forgetting previous lessons.
+
+I found the following historical projects and records associated with your previous setup:
+
+Previous bot and project inventory
+
+* BTC Bot / btc-safe-trader-v2 — your multi-currency Discord trading bot.
+* Crypto Radar BTC Live — a separate BTC-focused intelligence source.
+* BTC Live Dashboard — previous live market monitoring and signals.
+* Kalshi Unified Radar — another source of market intelligence.
+* Jarvis Obsidian / First Jarvis — the earlier multi-brain trading system.
+* Jarvis Enterprises — the newer platform and trading engine.
+* Kings 5 Candle Method — the newer independent analysis method intended to develop its own brain and contribute to the other brains.
+    These are identified projects and systems, not confirmation that all their historical datasets have been recovered.
+
+There are already some important historical performance claims worth preserving:
+
+* BTC Bot: reportedly 78 wins and 14 losses at one earlier point.
+* BTC Bot: later reported around 70% overall.
+* Snipe performance: previously reported around 71.4%.
+* BTC: previously reported around 74% before migration.
+* Other markets: previously reported as approaching 80%.
+* Crypto Radar and BTC Bot were separate systems, and their results must not be mixed together.
+
+These are user-reported historical figures, not independently verified backtest results.
+
+1. What the previous bots actually learned and how they operated
+
+I inspected the accessible btc-safe-trader-v2 source code. This is important because we can distinguish implemented intelligence from ideas that were only discussed.
+
+A. BTC Bot — the original multi-market scanner
+
+Repository: BTC Safe Trader V2⁠￼
+
+The code contains several important capabilities:
+
+* Separate 5-minute and 15-minute scanning.
+* Polymarket as the primary contract market.
+* Binance as a price, trade-flow and order-book reference.
+* Coinbase as an independent order-flow and liquidity source.
+* RSI and technical/chart-based analysis.
+* Trade and order-book imbalance measurements.
+* Market momentum and short-term price movement.
+* Paper-trade records in SQLite.
+* Historical performance broken down by asset.
+* Separate initial-call and snipe observations.
+* Cross-bot knowledge sharing through a Jarvis knowledge service.
+
+One particularly important discovery: the bot was already designed to retrieve previous observations from other bots rather than treating every new market as a completely fresh start.
+
+Its shared knowledge system could retrieve:
+
+* Recent market snapshots.
+* Previous bots’ directional calls.
+* Settled wins, losses and flips.
+* Historical performance by bot.
+* Historical performance by asset and timeframe.
+* Previous brain performance.
+
+That is a foundation we should preserve.
+
+B. The three-brain intelligence system
+
+I found an actual implementation in three_brain_intelligence.py.
+
+Three independent intelligence systems
+
+Brain 1
+
+Order-flow intelligence
+
+Coinbase and CoinGlass order-flow/derivatives evidence, including buying and selling pressure.
+
+Brain 2
+
+Chart intelligence
+
+Binance candles, market depth, price structure and TradingView-style technical evidence.
+
+Brain 3
+
+Contract intelligence
+
+Polymarket’s YES/NO contract prices, order book and market behavior.
+
+The implementation has some good protections:
+
+* Unavailable or stale feeds abstain.
+* A premium snipe requires at least two supporting brains.
+* A snipe confirmation requires a confidence score of at least 78, flip risk below 50, acceptable contract liquidity and the existing safety gate.
+* Risky signals have a separate lower threshold.
+* Both UP and DOWN are evaluated independently.
+
+An especially important detail: the source code explicitly says its confidence score is not a calibrated probability of winning.
+
+That distinction needs to remain in Jarvis 3.0.
+
+C. Coinbase independent intelligence
+
+The Coinbase feed implementation collects:
+
+* Recent BUY and SELL trades.
+* Bid and ask depth.
+* Top-three-level liquidity imbalance.
+* Book persistence.
+* Trade movement.
+* Feed freshness.
+* Individual asset availability.
+
+It supports BTC, ETH, SOL, XRP, DOGE and BNB.
+
+One useful lesson is that a large buy wall alone should not trigger a BUY. The system also examines whether that liquidity remains present and whether actual trades support the direction.
+
+D. Polymarket live market tape
+
+The live tape implementation connects to Polymarket contract activity and Binance reference data.
+
+It is designed to observe:
+
+* Contract trades.
+* Bid and ask changes.
+* Market depth.
+* Price movement.
+* Short-term candles.
+* Separate underlying-market evidence.
+
+This is important because the price of a cryptocurrency and the price of a prediction-market contract are not the same thing. Jarvis must understand both.
+
+E. Kalshi Unified Radar
+
+I found a separate Kalshi implementation.
+
+It explicitly covers:
+
+* BTC.
+* ETH.
+* Gold.
+
+It discovers eligible contracts, checks their settlement rules, measures short-term contract momentum, and keeps separate paper positions and statistics.
+
+The Gold strategy is particularly interesting: it compares three horizons:
+
+* 5 seconds.
+* 15 seconds.
+* 30 seconds.
+
+It requires at least two horizons to agree before identifying a directional setup.
+
+The Gold implementation also uses contract history rather than blindly assuming that movements in a reference spot price authorize an entry.
+
+This is a strategy worth testing and improving independently.
+
+F. Chart and live tape systems
+
+The BTC chart agent and live tape provide another useful source of knowledge:
+
+* Sampled price candles.
+* OHLC movement.
+* Short-term trend.
+* One-hour highs and lows.
+* Price location within the range.
+* Live chart updates.
+
+An important technical limitation: some candles are constructed from periodic Coinbase price samples rather than native exchange candles. Jarvis should preserve that distinction in its data records.
+
+2. What made the systems different
+
+The most important lesson is that the bots were not all looking at the same thing.
+
+System	Primary strength	What Jarvis should inherit
+BTC Bot	Short-term market direction	Historical signal outcomes
+Crypto Radar	BTC-focused monitoring	BTC-specific market behavior
+Three-brain system	Independent confirmation	Evidence and disagreement
+Coinbase brain	Actual trades and liquidity	Order-flow confirmation
+Binance brain	Price and market structure	Candles and momentum
+Polymarket tape	Contract behavior	Entry and exit quality
+Kalshi Radar	Multiple contract horizons	BTC, ETH and Gold lessons
+Kings 5 Candle	Price-action interpretation	Independent pattern research
+
+The systems should not be combined into one giant voting machine.
+
+They should retain their individual identities and specialties, then share their evidence.
+
+For example:
+
+If BTC Bot identifies a possible reversal, the chart brain should inspect the structure, the order-flow brain should inspect actual buying and selling, and the contract brain should examine whether the prediction-market pricing confirms the opportunity.
+
+A majority should never override clear evidence that a market is unsafe.
+
+3. What I would change to improve the win rate
+
+There are several things I would prioritize.
+
+1. Learn why a call won, not just that it won.
+
+Every resolved trade needs its own complete record:
+
+* Market and asset.
+* Timeframe.
+* Original direction.
+* Entry price.
+* Exit price.
+* Initial evidence.
+* Supporting and opposing brains.
+* RSI and momentum.
+* Order-book imbalance.
+* Liquidity and volume.
+* Candle structure.
+* Market regime.
+* Whether a whale or liquidity sweep was detected.
+* Whether the call was flipped.
+* Final settlement result.
+
+Jarvis should be able to explain exactly which conditions were present before a winning call and which conditions were absent before a losing call.
+
+2. Give every market its own intelligence profile.
+
+BTC’s behavior cannot simply be copied to Gold or ETH.
+
+Each market needs separate statistics for:
+
+* 5-minute.
+* 15-minute.
+* 5 Candle Method.
+* Initial calls.
+* Snipes.
+* Scalps.
+* Flips.
+* Different market regimes.
+
+3. Build a genuine market-regime detector.
+
+Before making a call, Jarvis should classify the environment:
+
+* Trending upward.
+* Trending downward.
+* Sideways.
+* Choppy.
+* High volatility.
+* Low volatility.
+* Breakout.
+* Fake breakout.
+* Liquidity sweep.
+* Reversal.
+* News-driven.
+
+A strategy that works in a trending market may perform terribly in a sideways market.
+
+4. Make flipping evidence-based.
+
+Jarvis should not defend its original call.
+
+It should monitor:
+
+* Failed breakouts.
+* Support and resistance failures.
+* Momentum deterioration.
+* Bid/ask imbalance reversals.
+* Whale activity.
+* Liquidity sweeps.
+* Opposing candle structure.
+
+When the original thesis is invalidated and a new thesis is confirmed, Jarvis should issue a flip.
+
+It must record the original call, the reason for the flip and the final result separately.
+
+5. Make sitting out a real skill.
+
+The objective is not to make the most calls.
+
+It is to take the best opportunities and avoid losing trades.
+
+A market with contradictory evidence, poor liquidity, stale feeds or excessive spread should be rejected.
+
+6. Introduce actual probability calibration.
+
+A displayed 80% confidence score must eventually mean that comparable calls with that predicted probability have actually won approximately 80% of the time.
+
+Use historical out-of-sample testing and probability calibration rather than simply assigning higher scores to stronger-looking indicators.
+
+4. The biggest missing piece: Jarvis needs to inherit experience across markets
+
+This is where I believe Jarvis 3.0 can become substantially better.
+
+Imagine Jarvis has never personally traded a particular market.
+
+However:
+
+* BTC Bot has traded BTC through thousands of historical observations.
+* Kalshi Radar has studied Gold.
+* Another brain has observed ETH.
+* Crypto Radar has identified BTC reversals.
+* Kings 5 Candle has identified support and resistance patterns.
+
+Jarvis should be able to learn from all those experiences without needing to make the same mistakes again.
+
+But there is an important distinction: it should inherit the evidence and lessons, not blindly inherit another bot’s directional predictions.
+
+Jarvis 3.0 — Shared intelligence architecture
+
+Gemini — Jarvis 3.0 Central Intelligence
+
+Shared reasoning, historical knowledge and decision accountability
+
+Historical Library
+
+All bots, markets, calls and outcomes
+
+Live Intelligence
+
+Current feeds, candles, liquidity and news
+
+Market Transfer
+
+Transfer validated patterns to unfamiliar markets
+
+Learning Engine
+
+Compare predictions against actual outcomes
+
+Independent decision brains
+
+5-minute • 15-minute • Kings 5 Candle • Order flow • Contract analysis • Risk and veto
+
+Final decision and accountability
+
+BUY • SELL • FLIP • HOLD • NO TRADE
+
+Conceptual architecture for the new system, not a claim that these connections are currently deployed.
+
+How learning from unfamiliar markets should work
+
+Suppose Jarvis has extensive BTC history but little Gold history.
+
+* It imports Gold’s available historical candles and contract outcomes.
+* It examines Gold-specific volatility and liquidity.
+* It searches the other bots’ historical records for similar price-action patterns.
+* It identifies which patterns transfer across markets.
+* It separately tests whether those patterns work in Gold.
+* It assigns a lower evidence rating until Gold has enough verified outcomes.
+* It gradually develops a Gold-specific strategy.
+
+This is called cross-market transfer learning.
+
+The important part is that BTC knowledge can help Gold analysis without pretending BTC and Gold behave identically.
+
+5. What I would add to Kings 5 Candle
+
+I would give this method its own research and learning engine.
+
+It should independently study:
+
+* Candle body size and wick proportions.
+* Five-candle directional sequences.
+* Support and resistance rejections.
+* Higher highs and higher lows.
+* Lower highs and lower lows.
+* Breakouts and failed breakouts.
+* Liquidity sweeps and stop hunts.
+* Absorption at key levels.
+* Volume expansion and exhaustion.
+* Momentum divergence.
+* Continuation versus reversal.
+* Confirmation from subsequent candles.
+
+It should also record the outcomes of every five-candle pattern.
+
+My recommended rule: Kings 5 Candle gets its own voice, its own historical statistics, its own decision path and its own veto authority. It can contribute knowledge to other brains, but it must prove its performance before its conclusions receive additional weight.
+
+6. The 70% target: how to make it measurable
+
+I’m not a financial advisor. A 70–80% win rate is an objective to test, not a result I can promise.
+
+Here is the measurement system I would use:
+
+Performance category	Target
+BTC 5m	70%+
+BTC 15m	70%+
+ETH	70%+
+SOL	70%+
+XRP	70%+
+DOGE	70%+
+BNB	70%+
+Gold	70%+
+Every additional market	70%+
+
+These are targets, not existing verified results.
+
+Jarvis must show the number of resolved trades alongside each rate. A market with 7 wins out of 10 is not as well established as one with 700 wins out of 1,000.
+
+I would also require:
+
+* At least 100 out-of-sample resolved trades before treating a market’s performance as a meaningful preliminary benchmark.
+* Separate testing across trending, choppy and volatile conditions.
+* Fees and execution slippage included.
+* No counting flips as additional wins.
+* No deleting losses or rewriting original calls.
+* Confidence calibration and performance monitoring.
+* Automatic suspension of strategies whose performance deteriorates.
+
+The goal is to make 70% a measured achievement in each market, not a number Jarvis displays because it wants to look confident.
+
+7. The complete Gemini instruction for Jarvis 3.0
+
+This is the specification I would give Gemini. It includes the inheritance system, previous bots, the learning engine, the individual brains and the accountability requirements.
+
+JARVIS 3.0 — COMPLETE HISTORICAL INTELLIGENCE, CROSS-MARKET LEARNING AND TRADING ENGINE SPECIFICATION
+
+MISSION
+
+Build Jarvis 3.0 as an advanced, continuously improving trading intelligence system.
+
+Jarvis must inherit the knowledge, historical records, strategies, observations and lessons of all previous trading bots and market-analysis systems.
+
+Its mission:
+
+* Aim for a verified 70–80% win rate in each supported market.
+* Avoid low-quality and dangerous market conditions.
+* Identify opportunities before they become obvious.
+* Detect liquidity sweeps, whale activity, breakouts and reversals.
+* Flip incorrect calls when new evidence justifies the change.
+* Admit when its original analysis was wrong.
+* Learn from every resolved market.
+* Transfer validated knowledge to markets it has not personally traded.
+* Never manufacture historical results or pretend to have learned something it has not verified.
+
+PART 1 — PREVIOUS SYSTEMS TO INHERIT
+
+Investigate and preserve all available historical information from:
+
+1. BTC Safe Trader V2 / BTC Discord Bot.
+2. Crypto Radar BTC Live.
+3. BTC Live Dashboard.
+4. Kalshi Unified Radar.
+5. Jarvis Obsidian / First Jarvis.
+6. Jarvis Enterprises.
+7. Three-Brain Intelligence.
+8. Coinbase independent market-data brain.
+9. Binance market-data and chart brain.
+10. Polymarket live contract tape.
+11. Kings 5 Candle Method.
+12. Nexus Trader and any other accessible trading projects.
+
+Do not assume that a project name proves that its historical data has been recovered.
+
+Inspect the actual repositories, databases, logs, historical records, backups and exports.
+
+Create an inventory identifying:
+
+* What data exists.
+* Where it is stored.
+* Which markets it covers.
+* Its date range.
+* How many calls it contains.
+* How many outcomes are resolved.
+* Whether the results are independently verifiable.
+* Which strategies were implemented.
+* Which systems were operational.
+* Which records are missing.
+
+Preserve original historical records. Never overwrite the old data.
+
+PART 2 — SHARED HISTORICAL KNOWLEDGE
+
+Create one central historical knowledge library.
+
+Every bot must contribute its sanitized historical observations.
+
+Store:
+
+* Bot identity.
+* Asset and market.
+* Timeframe.
+* Market timestamp.
+* Original direction.
+* Entry and exit.
+* Supporting evidence.
+* Opposing evidence.
+* Market regime.
+* Candle structure.
+* RSI and indicators.
+* Buy/sell volume.
+* Order-book imbalance.
+* Bid and ask walls.
+* Whale activity.
+* Liquidity sweeps.
+* Support and resistance.
+* Contract prices.
+* Spread and liquidity.
+* Initial calls.
+* Flips.
+* Scalp and snipe observations.
+* Final settlement outcome.
+* Profit and loss.
+* Confidence at prediction time.
+
+Maintain separate statistics for each bot, strategy, market and timeframe.
+
+Never combine unverified historical claims with verified resolved outcomes.
+
+PART 3 — CROSS-MARKET INTELLIGENCE
+
+Jarvis must learn from markets that other bots have already observed.
+
+If Jarvis enters an unfamiliar market, it should search the historical library for similar patterns.
+
+Transfer:
+
+* Candle formations.
+* Momentum behavior.
+* Support and resistance reactions.
+* Breakout characteristics.
+* Liquidity behavior.
+* Order-flow patterns.
+* Reversal characteristics.
+* Market-regime relationships.
+
+Do not assume that the same pattern performs identically in every asset.
+
+Create market-specific profiles and measure transfer performance independently.
+
+Every transferred pattern must have:
+
+* Original source market.
+* Target market.
+* Number of historical observations.
+* Original success rate.
+* Target-market validation.
+* Confidence in transfer.
+* Known limitations.
+
+PART 4 — INDEPENDENT BRAINS
+
+Maintain separate decision paths.
+
+BRAIN 1: ORDER FLOW
+
+* Actual buying and selling.
+* Whale activity.
+* Bid and ask walls.
+* Order-book imbalance.
+* Absorption.
+* Liquidity changes.
+* Volume confirmation.
+
+BRAIN 2: CHART INTELLIGENCE
+
+* Candlestick structures.
+* RSI.
+* MACD.
+* Moving averages.
+* Trend structure.
+* Support and resistance.
+* Breakout and reversal detection.
+
+BRAIN 3: CONTRACT INTELLIGENCE
+
+* Polymarket prices.
+* YES and NO pricing.
+* Contract liquidity.
+* Spread.
+* Contract momentum.
+* Market-implied probabilities.
+* Settlement conditions.
+
+BRAIN 4: KINGS 5 CANDLE
+
+* Independent five-candle analysis.
+* Support and resistance rejections.
+* Wick and body relationships.
+* Higher highs and lower lows.
+* Breakout failures.
+* Sweeps and reversals.
+* Follow-through confirmation.
+
+BRAIN 5: RISK AND HISTORICAL INTELLIGENCE
+
+* Historical success by market.
+* Strategy performance.
+* Current market regime.
+* Confidence calibration.
+* Risk and execution quality.
+* Previous failures and lessons.
+
+Each brain must produce its own report before final adjudication.
+
+A majority vote must never override a safety veto.
+
+A brain must not pretend to have received information from a feed that is unavailable.
+
+PART 5 — KINGS 5 CANDLE DEVELOPMENT
+
+Give Kings 5 Candle its own section in the dashboard and its own learning history.
+
+It must:
+
+* Analyze the five-candle sequence.
+* Identify support and resistance.
+* Identify rejections and failed breakouts.
+* Detect liquidity sweeps.
+* Measure candle strength and momentum.
+* Identify continuation and reversal patterns.
+* Predict the next directional opportunity.
+* Record its own calls and settled results.
+
+Allow other brains to examine its evidence.
+
+Initially, validate it independently before increasing its decision weight.
+
+PART 6 — MARKET REGIME DETECTION
+
+Before every call, identify the market condition:
+
+* Strong uptrend.
+* Strong downtrend.
+* Sideways.
+* Choppy.
+* High volatility.
+* Low volatility.
+* Breakout.
+* False breakout.
+* Reversal.
+* Liquidity sweep.
+* News-driven.
+
+Each strategy must have separate performance records for each regime.
+
+Do not force a trend-following strategy into a sideways market.
+
+PART 7 — INTELLIGENT FLIPPING
+
+Never defend a previous call simply because Jarvis made it.
+
+Monitor:
+
+* Failed support.
+* Failed resistance.
+* Momentum deterioration.
+* Opposing order flow.
+* Whale activity.
+* Liquidity sweeps.
+* Candle reversals.
+* Contract-price changes.
+
+When the original thesis is invalidated and the opposing thesis has sufficient evidence:
+
+1. Identify the invalidated original evidence.
+2. Identify the new opposing evidence.
+3. Request independent brain reviews.
+4. Confirm that the new direction is executable.
+5. Issue the flip.
+6. Record the original call and new call separately.
+7. Measure the outcome honestly.
+
+Never flip because of ordinary market noise.
+
+PART 8 — MARKET ABSTENTION
+
+Jarvis must understand that doing nothing can be the best trading decision.
+
+Reject setups with:
+
+* Stale feeds.
+* Missing critical evidence.
+* Poor liquidity.
+* Excessive spread.
+* Conflicting directional evidence.
+* Unconfirmed breakouts.
+* Excessive volatility.
+* Unfavorable risk/reward.
+* Insufficient historical validation.
+
+Explain why it did not make a call.
+
+Do not display fake live feeds or invented signals.
+
+PART 9 — CONTINUOUS LEARNING
+
+After every resolved market:
+
+1. Compare the original prediction against settlement.
+2. Record the result.
+3. Compare the individual brains.
+4. Identify which evidence was useful.
+5. Identify which evidence was misleading.
+6. Identify the market regime.
+7. Analyze whether a flip was justified.
+8. Update strategy statistics.
+9. Update confidence calibration.
+10. Store the lesson in the shared knowledge library.
+
+Use walk-forward validation and out-of-sample testing.
+
+Do not train and evaluate on the same future information.
+
+Never change historical predictions after their outcomes become known.
+
+PART 10 — PERFORMANCE AND ACCOUNTABILITY
+
+Show separate records for:
+
+* Initial calls.
+* Flips.
+* Scalps.
+* Snipes.
+* Hold decisions.
+* Losses.
+* No-trade decisions.
+
+Track:
+
+* Win rate.
+* Total resolved calls.
+* Wins.
+* Losses.
+* Current streak.
+* Maximum drawdown.
+* Profit factor.
+* Expected value.
+* Average winning trade.
+* Average losing trade.
+* Execution slippage.
+* Fees.
+* Calibration accuracy.
+
+Show each market independently.
+
+A 70–80% win rate is an objective, not a guarantee.
+
+Do not hide unsuccessful strategies or inflate results.
+
+PART 11 — TIMEFRAMES
+
+Maintain completely separate:
+
+* 5-minute brain.
+* 15-minute brain.
+* Kings 5 Candle brain.
+
+Each must have independent timers, historical statistics and performance reports.
+
+The 15-minute engine must follow the actual contract round.
+
+The 5-minute engine must follow its own round.
+
+Do not mix their calls or performance.
+
+PART 12 — LIVE DATA AND EXECUTION SAFETY
+
+Use public market data and approved connected data sources.
+
+Validate:
+
+* Feed timestamps.
+* Feed availability.
+* Data completeness.
+* Source disagreement.
+* Execution prices.
+* Contract settlement rules.
+
+The existing BTC Safe Trader V2 code is paper-trading code and must not be misrepresented as a functioning live-order execution engine.
+
+Keep paper trading enabled until the new engine passes independent testing.
+
+Do not enable live-money execution without explicit authorization and separate execution safeguards.
+
+Never expose API keys, database credentials, tokens or user information to Gemini or other external brains.
+
+PART 13 — FINAL JARVIS PERSONALITY AND RESPONSIBILITY
+
+Jarvis should behave like an evidence-driven trading intelligence system.
+
+It must be:
+
+* Fast.
+* Selective.
+* Analytical.
+* Honest.
+* Accountable.
+* Continuously learning.
+
+It must explain:
+
+* Why it entered.
+* Why it stayed.
+* Why it flipped.
+* Why it exited.
+* Why it lost.
+* What it learned.
+* What it will change.
+
+Its motto:
+
+Accuracy before activity.
+Protection before profit.
+Evidence before confidence.
+
+FINAL OBJECTIVE
+
+Build Jarvis 3.0 from the combined historical experience of all previous bots, rather than starting from zero.
+
+Make every market teach Jarvis something.
+
+Make every loss produce a documented lesson.
+
+Make every winning strategy prove its effectiveness.
+
+Make every brain independently accountable.
+
+The objective is not to predict every market movement.
+
+The objective is to identify the strongest opportunities, avoid bad setups, manage risk and continuously improve the quality of every decision.
+
+8. What still needs recovering before we can claim we have everything
+
+I found an especially important item in the GitHub repository:
+
+btc_poly_v2.sqlite3
+
+A historical SQLite database committed to the BTC Safe Trader V2 repository, approximately 245 KB.
+
+Located
+
+That database is a priority for extraction and inspection. I have inspected the trading code, but I have not yet independently extracted and audited every historical database record.
+
+There are also three things I would not overlook:
+
+* Recover the old Jarvis knowledge service’s historical events and settled outcomes.
+* Recover the Crypto Radar and Kalshi databases separately.
+* Compare the original bot statistics against actual settled market outcomes, including corrected flips.
+
+Important security issue: An uploaded environment-configuration file in the available history contains live credentials and API secrets. Treat those credentials as compromised and rotate the affected keys, tokens and passwords. Do not give Gemini the environment file or database connection credentials.
+
+9. What I want Jarvis 3.0 to become
+
+I would make one additional feature central to everything:
+
+The Jarvis Knowledge Bible.
+
+This is a permanent library containing every verified market lesson from every previous bot.
+
+It should never reset when a website is redesigned, a bot is replaced or Gemini receives a new model.
+
+Every time a new bot comes online, it contributes its historical knowledge. Every time a new market is studied, Jarvis builds a separate market profile. Every time a strategy fails, its failure is preserved.
+
+The intelligence should become more experienced without becoming overconfident.
+
+10. The next thing we need to do
+
+The biggest remaining job is to recover the actual records, not just the strategies.
+
+I would start by auditing the BTC SQLite database, then the other bots’ historical databases and shared Jarvis knowledge records. That would let us produce a genuine report showing:
+
+* What each bot actually traded.
+* Which markets it performed best in.
+* Which indicators preceded its wins.
+* Which conditions preceded its losses.
+* Which strategies deserve to be transferred.
+* Which strategies should be discarded.
+* What evidence is still missing.
+
+That is how we give Gemini real experience instead of just a very long set of instructions.
