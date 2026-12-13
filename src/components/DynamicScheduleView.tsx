@@ -120,7 +120,7 @@ function formatTime(timestamp: number, zone: string) {
 function historyFor(trades: PaperTrade[], strategy: Strategy, nowMs: number) {
   const tag = strategy === 'INITIAL CALL' ? 'KINGS_5C' : strategy;
   const closed = trades
-    .filter((trade) => trade.strategy === tag && trade.status !== 'OPEN' && trade.closedAt !== null && trade.closedAt <= nowMs)
+    .filter((trade) => trade.strategy === tag && (trade.status === 'CLOSED_WIN' || trade.status === 'CLOSED_LOSS' || trade.status === 'FLIPPED') && trade.closedAt !== null && trade.closedAt <= nowMs)
     .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
     .slice(0, 100);
   const wins = closed.filter((trade) => trade.pnlUsd > 0).length;
@@ -149,6 +149,7 @@ function assess(
   feedIsLive: boolean,
   trades: PaperTrade[],
   nowMs: number,
+  sessionOverlap: boolean,
 ): Readiness {
   const hist = historyFor(trades, strategy, nowMs);
   const move = Math.abs(momentumPct(candles));
@@ -164,11 +165,18 @@ function assess(
 
   if (fresh) score += 15; else blockers.push('market candles are stale or incomplete');
   if (hasLiveBook) score += 15; else blockers.push('live order-book depth is unavailable');
-  if (hasLiveBook && spread <= 12) score += 15; else blockers.push('spread is too wide or unavailable');
-  if (depthUsd >= 25_000) score += 10; else blockers.push('visible order-book depth is thin');
-  if (tech.atrPct >= 0.03 && tech.atrPct <= 1.8) score += 15; else blockers.push('volatility is outside the strategy range');
-  if (move >= (strategy === 'SNIPE' ? 0.04 : 0.015)) score += 10; else blockers.push('short-term momentum is weak');
-  if (imbalance >= (strategy === 'SNIPE' ? 0.15 : 0.08)) score += 10; else blockers.push('order-book imbalance is not decisive');
+  const maxSpread = strategy === 'SNIPE' ? 8 : strategy === 'SCALP' ? 12 : 10;
+  const minAtr = strategy === 'SNIPE' ? 0.08 : 0.03;
+  const maxAtr = strategy === 'SCALP' ? 0.9 : strategy === 'SNIPE' ? 1.5 : 1.8;
+  const minDepth = strategy === 'SNIPE' ? 50_000 : strategy === 'SCALP' ? 25_000 : 35_000;
+  const minMove = strategy === 'SNIPE' ? 0.04 : strategy === 'SCALP' ? 0.015 : 0.02;
+  const minImbalance = strategy === 'SNIPE' ? 0.15 : strategy === 'SCALP' ? 0.08 : 0.1;
+  if (hasLiveBook && spread <= maxSpread) score += 15; else blockers.push('spread is too wide or unavailable');
+  if (depthUsd >= minDepth) score += 10; else blockers.push('visible order-book depth is thin');
+  if (tech.atrPct >= minAtr && tech.atrPct <= maxAtr) score += 15; else blockers.push('volatility is outside the strategy range');
+  if (move >= minMove) score += 10; else blockers.push('short-term momentum is weak');
+  if (imbalance >= minImbalance) score += 10; else blockers.push('order-book imbalance is not decisive');
+  if (sessionOverlap) score += 3;
 
   if (strategy === 'INITIAL CALL') {
     if (kings.confirmed && (kings.call === 'BUY' || kings.call === 'SELL')) score += 20;
@@ -182,7 +190,8 @@ function assess(
   }
 
   score = Math.max(0, Math.min(100, Math.round(score + hist.adjustment)));
-  const status = score >= 78 && blockers.length <= 1 ? 'PRIMED' : score >= 55 ? 'WATCH' : 'NO TRADE';
+  const hardBlock = !fresh || !hasLiveBook || spread > maxSpread;
+  const status = hardBlock ? 'NO TRADE' : score >= 78 && blockers.length <= 1 ? 'PRIMED' : score >= 55 ? 'WATCH' : 'NO TRADE';
   const reason = status === 'PRIMED'
     ? 'Live evidence meets the strategy gate; continue monitoring for invalidation.'
     : blockers.slice(0, 2).join('; ') || 'Evidence is not strong enough to activate this strategy.';
@@ -242,12 +251,12 @@ export function DynamicScheduleView(props: Props) {
   const overlap = sessions.filter((s) => s.active).length > 1;
   const readiness = useMemo(() => {
     const five = [
-      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
+      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs, overlap),
       assess('SCALP', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
       assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
     ];
     const fifteen = [
-      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
+      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs, overlap),
       assess('SCALP', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
       assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
     ];
@@ -258,7 +267,7 @@ export function DynamicScheduleView(props: Props) {
     const current = new Set<string>();
     for (const group of readiness) {
       for (const item of group.items) {
-        const key = group.interval + ':' + item.strategy;
+        const key = props.symbol + ':' + group.interval + ':' + item.strategy;
         if (item.status === 'PRIMED') {
           current.add(key);
           if (initialized.current && !previousReady.current.has(key) && settings.enabled[item.strategy]) {
