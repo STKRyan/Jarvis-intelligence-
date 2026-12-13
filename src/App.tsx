@@ -416,9 +416,9 @@ export default function App() {
 
   const notifySchedule = useCallback(
     (message: string, severity: 'info' | 'warning' | 'critical' | 'success') => {
-      announce(message, severity, false, `dynamic-schedule:${message}`, 60_000);
+      pushToast(message, severity);
     },
-    [announce]
+    [pushToast]
   );
 
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
