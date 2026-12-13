@@ -170,23 +170,23 @@ function assess(
   const spread = book?.spreadBps ?? Number.POSITIVE_INFINITY;
   const imbalance = Math.abs(book?.imbalanceRatio ?? 0);
   const hasLiveBook = Boolean(bookIsLive && book && depthUsd > 0 && spread >= 0);
-  let score = 0;
-  let strategyReady = false;
-  const volatilityReady = tech.atrPct >= minAtr && tech.atrPct <= maxAtr;
-  const momentumReady = move >= minMove;
-  const depthReady = depthUsd >= minDepth;
-  const imbalanceReady = imbalance >= minImbalance;
-  const spreadReady = hasLiveBook && spread <= maxSpread;
-  const blockers: string[] = [];
-
-  if (fresh) score += 15; else blockers.push('market candles are stale or incomplete');
-  if (hasLiveBook) score += 15; else blockers.push('live order-book depth is unavailable');
   const maxSpread = strategy === 'SNIPE' ? 8 : strategy === 'SCALP' ? 12 : 10;
   const minAtr = strategy === 'SNIPE' ? 0.08 : 0.03;
   const maxAtr = strategy === 'SCALP' ? 0.9 : strategy === 'SNIPE' ? 1.5 : 1.8;
   const minDepth = strategy === 'SNIPE' ? 50_000 : strategy === 'SCALP' ? 25_000 : 35_000;
   const minMove = strategy === 'SNIPE' ? 0.04 : strategy === 'SCALP' ? 0.015 : 0.02;
   const minImbalance = strategy === 'SNIPE' ? 0.15 : strategy === 'SCALP' ? 0.08 : 0.1;
+  const volatilityReady = tech.atrPct >= minAtr && tech.atrPct <= maxAtr;
+  const momentumReady = move >= minMove;
+  const depthReady = depthUsd >= minDepth;
+  const imbalanceReady = imbalance >= minImbalance;
+  const spreadReady = hasLiveBook && spread <= maxSpread;
+  let score = 0;
+  let strategyReady = false;
+  const blockers: string[] = [];
+
+  if (fresh) score += 15; else blockers.push('market candles are stale or incomplete');
+  if (hasLiveBook) score += 15; else blockers.push('live order-book depth is unavailable');
   if (spreadReady) score += 15; else blockers.push('spread is too wide or unavailable');
   if (depthReady) score += 10; else blockers.push('visible order-book depth is thin');
   if (volatilityReady) score += 15; else blockers.push('volatility is outside the strategy range');
