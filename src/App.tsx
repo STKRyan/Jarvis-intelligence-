@@ -505,7 +505,7 @@ export default function App() {
       if (next15.length < 15) {
         next15 = generateSimulatedCandles(symbol, '15m', 80);
       }
-      const liveBookReceived = rawBids.length > 0;
+      const liveBookReceived = rawBids.length > 0 && rawAsks.length > 0;
       if (rawBids.length === 0) {
         const mid = next5[next5.length - 1]?.close ?? 100;
         const simBook = generateSimulatedBook(mid);
