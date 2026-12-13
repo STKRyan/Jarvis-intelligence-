@@ -1,8 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
-import { createServer } from 'http';
-import WebSocket, { WebSocketServer } from 'ws';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -66,7 +64,11 @@ const COINGECKO_ID_MAP: Record<string, string> = {
   HYPE: 'hyperliquid',
 };
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<unknown> {
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs = 5500,
+  extraHeaders: Record<string, string> = {}
+): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -75,6 +77,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<unkn
       headers: {
         Accept: 'application/json',
         'User-Agent': 'JarvisEnterprises/3.0',
+        ...extraHeaders,
       },
     });
     if (!res.ok) {
@@ -94,134 +97,187 @@ function sanitizePair(raw: unknown): string {
   return s.endsWith('USDT') ? s : `${s}USDT`;
 }
 
-// ---------- Multi-Source Market Data Proxy (with Disagreement Detection) ----------
+// ---------- CoinGecko Primary Market Price API ----------
+
+type CoinGeckoSimplePrice = Record<
+  string,
+  {
+    usd?: number;
+    usd_24h_change?: number;
+    usd_24h_vol?: number;
+    last_updated_at?: number;
+  }
+>;
+
+type MarketPricesPayload = {
+  source: 'coingecko';
+  dataSource: 'coingecko';
+  secondarySource: null;
+  timestamp: number;
+  lastUpdatedAt: number | null;
+  status: 'ok';
+  unsupportedSymbols: string[];
+  prices: Record<
+    string,
+    {
+      symbol: string;
+      price: number;
+      usdPrice: number;
+      change24h: number;
+      volume24h: number;
+      updatedAt: number;
+      source: 'coingecko';
+      status: 'ok';
+    }
+  >;
+};
+
+const MARKET_PRICE_CACHE_TTL_MS = 10_000;
+const MARKET_PRICE_STALE_TTL_MS = 60_000;
+const marketPriceCache = new Map<
+  string,
+  { freshUntil: number; staleUntil: number; payload: MarketPricesPayload }
+>();
 
 app.get('/api/market/prices', async (req: Request, res: Response) => {
   const rawSymbols = String(req.query.symbols ?? 'BTC,ETH,SOL,XRP,DOGE,BNB,HYPE');
-  const symbols = rawSymbols
-    .split(',')
-    .map((s) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
-    .filter((s) => s.length >= 2 && s.length <= 8)
-    .slice(0, 12);
+  const symbols = Array.from(
+    new Set(
+      rawSymbols
+        .split(',')
+        .map((symbol) => symbol.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''))
+        .filter((symbol) => symbol.length >= 2 && symbol.length <= 8)
+    )
+  ).slice(0, 12);
 
   if (symbols.length === 0) {
-    res.status(400).json({ error: 'No valid symbols provided.' });
-    return;
-  }
-
-  const prices: Record<
-    string,
-    {
-      price: number;
-      change24h: number;
-      volume24h: number;
-      high24h: number;
-      low24h: number;
-      secondaryPrice?: number;
-      disagreementBps?: number;
-    }
-  > = {};
-
-  let primarySource: string | null = null;
-  let secondarySource: string | null = null;
-
-  // Source 1: Binance / Binance US (24h ticker)
-  const binancePairs = symbols.filter((s) => s !== 'HYPE').map((s) => `${s}USDT`);
-  const encodedPairs = encodeURIComponent(JSON.stringify(binancePairs));
-  for (const base of ['https://api.binance.com', 'https://api.binance.us']) {
-    try {
-      const data = (await fetchJsonWithTimeout(
-        `${base}/api/v3/ticker/24hr?symbols=${encodedPairs}`,
-        4800
-      )) as Array<{
-        symbol: string;
-        lastPrice: string;
-        priceChangePercent: string;
-        quoteVolume: string;
-        highPrice: string;
-        lowPrice: string;
-      }>;
-      if (Array.isArray(data) && data.length > 0) {
-        for (const item of data) {
-          const sym = item.symbol.replace(/USDT$/, '');
-          prices[sym] = {
-            price: Number(item.lastPrice),
-            change24h: Number(item.priceChangePercent),
-            volume24h: Number(item.quoteVolume),
-            high24h: Number(item.highPrice),
-            low24h: Number(item.lowPrice),
-          };
-        }
-        primarySource = base.includes('.us') ? 'binance-us' : 'binance';
-        break;
-      }
-    } catch {
-      // Try next upstream source
-    }
-  }
-
-  // Source 2: CoinGecko (covers HYPE + cross-checks primary prices for disagreement)
-  try {
-    const ids = symbols
-      .map((s) => COINGECKO_ID_MAP[s])
-      .filter(Boolean)
-      .join(',');
-    if (ids) {
-      const data = (await fetchJsonWithTimeout(
-        `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(
-          ids
-        )}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true`,
-        5000
-      )) as Record<string, { usd: number; usd_24h_change?: number; usd_24h_vol?: number }>;
-
-      let gotAny = false;
-      for (const sym of symbols) {
-        const id = COINGECKO_ID_MAP[sym];
-        const entry = id ? data[id] : undefined;
-        if (entry && typeof entry.usd === 'number' && entry.usd > 0) {
-          gotAny = true;
-          if (!prices[sym]) {
-            prices[sym] = {
-              price: entry.usd,
-              change24h: Number(entry.usd_24h_change ?? 0),
-              volume24h: Number(entry.usd_24h_vol ?? 0),
-              high24h: entry.usd * 1.02,
-              low24h: entry.usd * 0.98,
-            };
-          } else {
-            const diffBps =
-              (Math.abs(prices[sym].price - entry.usd) / prices[sym].price) * 10_000;
-            prices[sym].secondaryPrice = entry.usd;
-            prices[sym].disagreementBps = Number(diffBps.toFixed(1));
-          }
-        }
-      }
-      if (gotAny) {
-        if (!primarySource) primarySource = 'coingecko';
-        else secondarySource = 'coingecko';
-      }
-    }
-  } catch {
-    // Ignore secondary check failure
-  }
-
-  if (Object.keys(prices).length > 0) {
-    res.json({
-      source: primarySource ?? 'coingecko',
-      secondarySource,
-      timestamp: Date.now(),
-      prices,
+    res.status(400).json({
+      status: 'error',
+      error: { code: 'INVALID_SYMBOLS', message: 'No valid asset symbols were provided.' },
+      prices: {},
     });
     return;
   }
 
-  res.status(503).json({
-    source: 'unavailable',
-    secondarySource: null,
-    timestamp: Date.now(),
-    error: 'Live exchanges are unreachable from this server environment.',
-    prices: {},
-  });
+  const unsupportedSymbols = symbols.filter((symbol) => !COINGECKO_ID_MAP[symbol]);
+  const supportedSymbols = symbols.filter((symbol) => Boolean(COINGECKO_ID_MAP[symbol]));
+
+  if (supportedSymbols.length === 0) {
+    res.status(400).json({
+      status: 'error',
+      error: {
+        code: 'UNSUPPORTED_SYMBOLS',
+        message: 'None of the requested symbols are configured for CoinGecko.',
+        unsupportedSymbols,
+      },
+      prices: {},
+    });
+    return;
+  }
+
+  const cacheKey = [...supportedSymbols].sort().join(',');
+  const now = Date.now();
+  const cached = marketPriceCache.get(cacheKey);
+
+  if (cached && now < cached.freshUntil) {
+    res.set('Cache-Control', 'private, max-age=5').json({
+      ...cached.payload,
+      unsupportedSymbols,
+      cache: 'hit',
+    });
+    return;
+  }
+
+  try {
+    const ids = supportedSymbols.map((symbol) => COINGECKO_ID_MAP[symbol]).join(',');
+    const url = new URL('https://api.coingecko.com/api/v3/simple/price');
+    url.searchParams.set('ids', ids);
+    url.searchParams.set('vs_currencies', 'usd');
+    url.searchParams.set('include_24hr_change', 'true');
+    url.searchParams.set('include_24hr_vol', 'true');
+    url.searchParams.set('include_last_updated_at', 'true');
+
+    const apiKey = process.env.COINGECKO_API_KEY?.trim();
+    const headers = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
+    const data = (await fetchJsonWithTimeout(url.toString(), 6500, headers)) as CoinGeckoSimplePrice;
+
+    const prices: MarketPricesPayload['prices'] = {};
+    let lastUpdatedAt: number | null = null;
+
+    for (const symbol of supportedSymbols) {
+      const coinId = COINGECKO_ID_MAP[symbol];
+      const entry = coinId ? data[coinId] : undefined;
+      if (!entry || typeof entry.usd !== 'number' || !Number.isFinite(entry.usd) || entry.usd <= 0) {
+        continue;
+      }
+
+      const updatedAt = typeof entry.last_updated_at === 'number'
+        ? entry.last_updated_at * 1000
+        : now;
+      lastUpdatedAt = Math.max(lastUpdatedAt ?? 0, updatedAt);
+      prices[symbol] = {
+        symbol,
+        price: entry.usd,
+        usdPrice: entry.usd,
+        change24h: Number(entry.usd_24h_change ?? 0),
+        volume24h: Number(entry.usd_24h_vol ?? 0),
+        updatedAt,
+        source: 'coingecko',
+        status: 'ok',
+      };
+    }
+
+    if (Object.keys(prices).length === 0) {
+      throw new Error('CoinGecko returned no valid prices for the requested assets.');
+    }
+
+    const payload: MarketPricesPayload = {
+      source: 'coingecko',
+      dataSource: 'coingecko',
+      secondarySource: null,
+      timestamp: now,
+      lastUpdatedAt,
+      status: 'ok',
+      unsupportedSymbols,
+      prices,
+    };
+
+    marketPriceCache.set(cacheKey, {
+      freshUntil: now + MARKET_PRICE_CACHE_TTL_MS,
+      staleUntil: now + MARKET_PRICE_STALE_TTL_MS,
+      payload,
+    });
+
+    res.set('Cache-Control', 'private, max-age=5').json({
+      ...payload,
+      cache: 'miss',
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'CoinGecko price request failed.';
+
+    if (cached && now < cached.staleUntil) {
+      res.set('Cache-Control', 'private, max-age=5').json({
+        ...cached.payload,
+        status: 'degraded',
+        stale: true,
+        cache: 'stale',
+        error: { code: 'COINGECKO_UNAVAILABLE', message },
+      });
+      return;
+    }
+
+    console.error('[market/prices] CoinGecko request failed:', message);
+    res.status(503).json({
+      source: 'unavailable',
+      dataSource: 'coingecko',
+      secondarySource: null,
+      timestamp: Date.now(),
+      lastUpdatedAt: null,
+      status: 'error',
+      error: { code: 'COINGECKO_UNAVAILABLE', message },
+      prices: {},
+    });
+  }
 });
 
 app.get('/api/market/klines', async (req: Request, res: Response) => {
@@ -1523,126 +1579,9 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
   });
 });
 
-// ---------- Direct Exchange WebSocket Market Stream (no Redis) ----------
-// One upstream Binance combined stream is shared by all browser clients.
-// The browser connects only to this Express server; exchange credentials are not needed.
-const marketWss = new WebSocketServer({ noServer: true });
-const browserMarketClients = new Set<WebSocket>();
-let exchangeSocket: WebSocket | null = null;
-let exchangeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let exchangeReconnectDelayMs = 2_000;
-let exchangeStreamStarted = false;
-
-const STREAM_SYMBOLS = ['btcusdt', 'ethusdt', 'solusdt', 'xrpusdt', 'dogeusdt', 'bnbusdt'];
-const EXCHANGE_STREAM_URL =
-  'wss://stream.binance.com:9443/stream?streams=' +
-  STREAM_SYMBOLS.map((symbol) => `${symbol}@ticker`).join('/');
-
-function broadcastMarketUpdate(payload: unknown): void {
-  const message = JSON.stringify(payload);
-  for (const client of browserMarketClients) {
-    if (client.readyState === WebSocket.OPEN) client.send(message);
-  }
-}
-
-function connectExchangeStream(): void {
-  if (exchangeSocket && (exchangeSocket.readyState === WebSocket.OPEN || exchangeSocket.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
-
-  const socket = new WebSocket(EXCHANGE_STREAM_URL);
-  exchangeSocket = socket;
-
-  socket.on('open', () => {
-    exchangeReconnectDelayMs = 2_000;
-    broadcastMarketUpdate({ type: 'connection', connected: true, source: 'binance', timestamp: Date.now() });
-    console.info('[market-ws] Connected to Binance combined ticker stream.');
-  });
-
-  socket.on('message', (raw) => {
-    try {
-      const envelope = JSON.parse(raw.toString()) as {
-        data?: {
-          s?: string;
-          c?: string;
-          P?: string;
-          q?: string;
-          h?: string;
-          l?: string;
-        };
-      };
-      const ticker = envelope.data;
-      if (!ticker?.s || !ticker.c) return;
-      const symbol = ticker.s.replace(/USDT$/, '');
-      const price = Number(ticker.c);
-      if (!Number.isFinite(price) || price <= 0) return;
-
-      const marketPrice = {
-        price,
-        change24h: Number(ticker.P ?? 0),
-        volume24h: Number(ticker.q ?? 0),
-        high24h: Number(ticker.h ?? price),
-        low24h: Number(ticker.l ?? price),
-      };
-      broadcastMarketUpdate({
-        type: 'market-ticker',
-        source: 'binance',
-        timestamp: Date.now(),
-        prices: { [symbol]: marketPrice },
-      });
-    } catch (error) {
-      console.warn('[market-ws] Ignored malformed exchange message.');
-    }
-  });
-
-  socket.on('error', (error) => {
-    console.warn('[market-ws] Exchange socket error:', error.message);
-  });
-
-  socket.on('close', () => {
-    if (exchangeSocket === socket) exchangeSocket = null;
-    broadcastMarketUpdate({ type: 'connection', connected: false, source: 'binance', timestamp: Date.now() });
-    if (exchangeReconnectTimer) clearTimeout(exchangeReconnectTimer);
-    exchangeReconnectTimer = setTimeout(() => {
-      exchangeReconnectDelayMs = Math.min(exchangeReconnectDelayMs * 2, 30_000);
-      connectExchangeStream();
-    }, exchangeReconnectDelayMs);
-  });
-}
-
 // ---------- Vite Dev Middleware / Production Static Hosting ----------
 
 async function startServer() {
-  const httpServer = createServer(app);
-
-  httpServer.on('upgrade', (request, socket, head) => {
-    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (pathname !== '/ws/market') {
-      socket.destroy();
-      return;
-    }
-    marketWss.handleUpgrade(request, socket, head, (client) => {
-      marketWss.emit('connection', client, request);
-    });
-  });
-
-  marketWss.on('connection', (client) => {
-    browserMarketClients.add(client);
-    client.send(JSON.stringify({
-      type: 'connection',
-      connected: exchangeSocket?.readyState === WebSocket.OPEN,
-      source: 'binance',
-      timestamp: Date.now(),
-    }));
-    client.on('close', () => browserMarketClients.delete(client));
-    client.on('error', () => browserMarketClients.delete(client));
-  });
-
-  if (!exchangeStreamStarted) {
-    exchangeStreamStarted = true;
-    connectExchangeStream();
-  }
-
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1658,8 +1597,8 @@ async function startServer() {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Jarvis Enterprises 3.0 Express + WebSocket server running on port ${PORT}`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Jarvis Enterprises 3.0 Express server running on port ${PORT}`);
   });
 }
 
