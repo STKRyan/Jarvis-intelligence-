@@ -7,6 +7,7 @@ import {
   Bot,
   Brain,
   CandlestickChart as ChartIcon,
+  CalendarClock,
   Code2,
   Crown,
   FileSearch,
@@ -107,6 +108,7 @@ import { PredictionMarketsView } from './components/PredictionMarketsView';
 import { LiveTraderArena } from './components/LiveTraderArena';
 import { ShowcaseWebsite } from './components/ShowcaseWebsite';
 import { KnowledgeBibleView } from './components/KnowledgeBibleView';
+import { DynamicScheduleView } from './components/DynamicScheduleView';
 import {
   BibleLesson,
   createLessonFromTrade,
@@ -122,6 +124,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'schedule', label: 'Dynamic Schedule', icon: CalendarClock },
   { id: 'arena', label: 'Live Trader Arena', icon: Gamepad2 },
   { id: 'live5m', label: '5-Min Markets', icon: Timer },
   { id: 'live15m', label: '15-Min Markets', icon: Timer },
@@ -406,6 +409,13 @@ export default function App() {
       }
     },
     [voiceEnabled, neuralVoice, strictNeuralOnly, voiceName, voiceTone, calloutPrefs, pushToast]
+  );
+
+  const notifySchedule = useCallback(
+    (message: string, severity: 'info' | 'warning' | 'critical' | 'success') => {
+      announce(message, severity, false, `dynamic-schedule:${message}`, 60_000);
+    },
+    [announce]
   );
 
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
@@ -1577,6 +1587,21 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 space-y-6">
+          <DynamicScheduleView
+            visible={activeTab === 'schedule'}
+            symbol={activeSymbol}
+            candles5m={candles5m}
+            candles15m={candles15m}
+            tech5m={tech5m}
+            tech15m={tech15m}
+            kings5m={kings5m}
+            kings15m={kings15m}
+            bookMetrics={bookMetrics}
+            trades5m={trades5m}
+            trades15m={trades15m}
+            nowMs={nowMs}
+            onNotify={notifySchedule}
+          />
           {/* ---------------- LIVE TRADER ARENA (Video-Game Style) ---------------- */}
           {activeTab === 'arena' && (
             <LiveTraderArena
