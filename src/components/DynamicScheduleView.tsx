@@ -171,6 +171,12 @@ function assess(
   const imbalance = Math.abs(book?.imbalanceRatio ?? 0);
   const hasLiveBook = Boolean(bookIsLive && book && depthUsd > 0 && spread >= 0);
   let score = 0;
+  let strategyReady = false;
+  const volatilityReady = tech.atrPct >= minAtr && tech.atrPct <= maxAtr;
+  const momentumReady = move >= minMove;
+  const depthReady = depthUsd >= minDepth;
+  const imbalanceReady = imbalance >= minImbalance;
+  const spreadReady = hasLiveBook && spread <= maxSpread;
   const blockers: string[] = [];
 
   if (fresh) score += 15; else blockers.push('market candles are stale or incomplete');
@@ -181,27 +187,28 @@ function assess(
   const minDepth = strategy === 'SNIPE' ? 50_000 : strategy === 'SCALP' ? 25_000 : 35_000;
   const minMove = strategy === 'SNIPE' ? 0.04 : strategy === 'SCALP' ? 0.015 : 0.02;
   const minImbalance = strategy === 'SNIPE' ? 0.15 : strategy === 'SCALP' ? 0.08 : 0.1;
-  if (hasLiveBook && spread <= maxSpread) score += 15; else blockers.push('spread is too wide or unavailable');
-  if (depthUsd >= minDepth) score += 10; else blockers.push('visible order-book depth is thin');
-  if (tech.atrPct >= minAtr && tech.atrPct <= maxAtr) score += 15; else blockers.push('volatility is outside the strategy range');
-  if (move >= minMove) score += 10; else blockers.push('short-term momentum is weak');
-  if (imbalance >= minImbalance) score += 10; else blockers.push('order-book imbalance is not decisive');
+  if (spreadReady) score += 15; else blockers.push('spread is too wide or unavailable');
+  if (depthReady) score += 10; else blockers.push('visible order-book depth is thin');
+  if (volatilityReady) score += 15; else blockers.push('volatility is outside the strategy range');
+  if (momentumReady) score += 10; else blockers.push('short-term momentum is weak');
+  if (imbalanceReady) score += 10; else blockers.push('order-book imbalance is not decisive');
   if (sessionOverlap) score += 3;
 
   if (strategy === 'INITIAL CALL') {
-    if (kings.confirmed && (kings.call === 'BUY' || kings.call === 'SELL')) score += 20;
+    if (kings.confirmed && (kings.call === 'BUY' || kings.call === 'SELL')) { score += 20; strategyReady = true; }
     else blockers.push('five-candle confirmation is not established');
   } else if (strategy === 'SNIPE') {
-    if (kings.confirmed && kings.setupType === 'SNIPE') score += 20;
+    if (kings.confirmed && kings.setupType === 'SNIPE') { score += 20; strategyReady = true; }
     else blockers.push('snipe-specific five-candle confirmation is missing');
   } else {
-    if (tech.structure !== 'Mixed / Range' && tech.regime !== 'Low Liquidity') score += 20;
+    if (tech.structure !== 'Mixed / Range' && tech.regime !== 'Low Liquidity') { score += 20; strategyReady = true; }
     else blockers.push('market structure is ranging or low-liquidity');
   }
 
   score = Math.max(0, Math.min(100, Math.round(score + hist.adjustment)));
-  const hardBlock = !fresh || !hasLiveBook || spread > maxSpread;
-  const status = hardBlock ? 'NO TRADE' : score >= 78 && blockers.length <= 1 ? 'PRIMED' : score >= 55 ? 'WATCH' : 'NO TRADE';
+  const hardBlock = !fresh || !hasLiveBook;
+  const allGatesPassed = fresh && spreadReady && depthReady && volatilityReady && momentumReady && imbalanceReady && strategyReady;
+  const status = hardBlock ? 'NO TRADE' : allGatesPassed && score >= 78 ? 'PRIMED' : score >= 55 ? 'WATCH' : 'NO TRADE';
   const reason = status === 'PRIMED'
     ? 'Live evidence meets the strategy gate; continue monitoring for invalidation.'
     : blockers.slice(0, 2).join('; ') || 'Evidence is not strong enough to activate this strategy.';
