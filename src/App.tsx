@@ -179,6 +179,9 @@ export default function App() {
   const [bids, setBids] = useState<OrderBookLevel[]>([]);
   const [asks, setAsks] = useState<OrderBookLevel[]>([]);
   const [bookMetrics, setBookMetrics] = useState<OrderBookMetrics | null>(null);
+  const [bookIsLive, setBookIsLive] = useState(false);
+  const [feed5mLive, setFeed5mLive] = useState(false);
+  const [feed15mLive, setFeed15mLive] = useState(false);
   const [coinbaseFlow, setCoinbaseFlow] = useState<CoinbaseFlowSnapshot | null>(null);
   const [bibleLessons, setBibleLessons] = useState<BibleLesson[]>(() => loadBibleLessons());
   const [priceSource, setPriceSource] = useState<FeedSource>('loading');
@@ -455,6 +458,8 @@ export default function App() {
       let next5: Candle[] = [];
       let next15: Candle[] = [];
       let nextSource: FeedSource = 'simulated-replay';
+      let next5Live = false;
+      let next15Live = false;
       let rawBids: Array<[number, number]> = [];
       let rawAsks: Array<[number, number]> = [];
 
@@ -469,12 +474,14 @@ export default function App() {
           if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
             next5 = k5.candles;
             nextSource = k5.source;
+            next5Live = k5.source === 'binance' || k5.source === 'binance-us' || k5.source === 'kraken';
           }
         }
         if (k15Res.ok) {
-          const k15 = (await k15Res.json()) as { candles?: Candle[] };
+          const k15 = (await k15Res.json()) as { source?: FeedSource | 'unavailable'; candles?: Candle[] };
           if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
             next15 = k15.candles;
+            next15Live = k15.source === 'binance' || k15.source === 'binance-us' || k15.source === 'kraken';
           }
         }
         if (dRes.ok) {
@@ -498,6 +505,7 @@ export default function App() {
       if (next15.length < 15) {
         next15 = generateSimulatedCandles(symbol, '15m', 80);
       }
+      const liveBookReceived = rawBids.length > 0;
       if (rawBids.length === 0) {
         const mid = next5[next5.length - 1]?.close ?? 100;
         const simBook = generateSimulatedBook(mid);
@@ -512,6 +520,9 @@ export default function App() {
       setBids(parsedBook.bids);
       setAsks(parsedBook.asks);
       setBookMetrics(parsedBook.metrics);
+      setBookIsLive(liveBookReceived);
+      setFeed5mLive(next5Live);
+      setFeed15mLive(next15Live);
       setLastUpdated(Date.now());
 
       const detected = detectAnomalies(symbol, next5, parsedBook.metrics, prices[symbol]);
@@ -1597,6 +1608,9 @@ export default function App() {
             kings5m={kings5m}
             kings15m={kings15m}
             bookMetrics={bookMetrics}
+            bookIsLive={bookIsLive}
+            feed5mLive={feed5mLive}
+            feed15mLive={feed15mLive}
             trades5m={trades5m}
             trades15m={trades15m}
             nowMs={nowMs}
