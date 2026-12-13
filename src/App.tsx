@@ -634,8 +634,7 @@ export default function App() {
     }
   }, [fetchPrices, fetchMarketData, fetchCoinbaseFlow, fetchMarketScan, fetchPredictionLive, activeSymbol]);
 
-  // REST snapshot initializes the dashboard; live spot ticks arrive over /ws/market.
-  // Keep a low-frequency REST safety net for symbols not on the exchange stream (e.g. HYPE).
+  // CoinGecko REST snapshots are the primary spot-price feed; refresh periodically without a WebSocket dependency.
   useEffect(() => {
     void fetchPrices();
     const id = window.setInterval(() => void fetchPrices(), 30_000);
