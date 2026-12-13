@@ -41,8 +41,9 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
     preview: {
-      // Vite expects hostnames here (without the https:// scheme).
-      allowedHosts: ['jarvis-enterpris.onrender.com'],
+      // Allow any hostname to reach the Vite preview server.
+      // Use only in a trusted deployment environment.
+      allowedHosts: true,
     },
   };
 });
