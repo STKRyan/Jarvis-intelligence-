@@ -89,6 +89,7 @@ import {
   VoicePlaybackStatus,
 } from './lib/voice';
 import { CandlestickChart } from './components/CandlestickChart';
+import { JarvisTerminal } from './components/JarvisTerminal';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { VaultLockScreen, VaultSettingsModal } from './components/VaultLockScreen';
 import { PortfolioView } from './components/PortfolioView';
@@ -2072,15 +2073,19 @@ export default function App() {
 
               <div className="grid gap-5 lg:grid-cols-12 items-stretch">
                 <div className="lg:col-span-8 flex flex-col gap-5">
-                  <div className="overflow-hidden rounded-lg border border-white/[0.07]">
-                    <CandlestickChart
-                      candles={activeCandles}
-                      fiveCandle={activeKings}
-                      symbol={activeSymbol}
-                      interval={timeframe}
-                      height={430}
-                    />
-                  </div>
+                  <JarvisTerminal
+                    candles={activeCandles}
+                    fiveCandle={activeKings}
+                    symbol={activeSymbol}
+                    interval={timeframe}
+                    feedSource={chartSource}
+                    feedConnected={timeframe === '15m' ? feed15mLive : feed5mLive}
+                    activeLegs={activeTrades.filter((trade) => trade.status === 'OPEN' && trade.symbol === activeSymbol).length}
+                    rsi={activeTech.rsi14}
+                    atrPct={activeTech.atrPct}
+                    structure={activeTech.structure}
+                    regime={activeTech.regime}
+                  />
                 </div>
                 <div className="lg:col-span-4 min-h-[430px]">
                   <OrderBookPanel bids={bids} asks={asks} metrics={bookMetrics} />
