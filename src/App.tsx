@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMarketStream } from './hooks/useMarketStream';
 import {
   Activity,
   Bell,
@@ -152,6 +153,7 @@ interface ToastItem {
 }
 
 export default function App() {
+  const marketStream = useMarketStream();
   const [showWebsite, setShowWebsite] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -162,6 +164,13 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [prices, setPrices] = useState<Record<string, MarketPrice>>({});
+  useEffect(() => {
+    const updates = marketStream.prices;
+    if (Object.keys(updates).length === 0) return;
+    setPrices((current) => ({ ...current, ...updates }));
+    setPriceSource('binance');
+    setLastUpdated(marketStream.lastMessageAt ?? Date.now());
+  }, [marketStream.prices, marketStream.lastMessageAt]);
   const [candles5m, setCandles5m] = useState<Candle[]>([]);
   const [candles15m, setCandles15m] = useState<Candle[]>([]);
   const [bids, setBids] = useState<OrderBookLevel[]>([]);
@@ -625,10 +634,11 @@ export default function App() {
     }
   }, [fetchPrices, fetchMarketData, fetchCoinbaseFlow, fetchMarketScan, fetchPredictionLive, activeSymbol]);
 
-  // Fast spot feed (3s) so movements feel live without exchange bans
+  // REST snapshot initializes the dashboard; live spot ticks arrive over /ws/market.
+  // Keep a low-frequency REST safety net for symbols not on the exchange stream (e.g. HYPE).
   useEffect(() => {
     void fetchPrices();
-    const id = window.setInterval(() => void fetchPrices(), 3_000);
+    const id = window.setInterval(() => void fetchPrices(), 30_000);
     return () => window.clearInterval(id);
   }, [fetchPrices]);
 
