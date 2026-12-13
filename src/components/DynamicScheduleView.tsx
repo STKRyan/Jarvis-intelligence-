@@ -96,7 +96,7 @@ function isOpen(timestamp: number, zone: string, open: number, close: number) {
 }
 
 function nextSessionOpen(timestamp: number, zone: string, open: number) {
-  // Scan UTC minutes so local daylight-saving changes are handled by Intl/IANA time-zone rules.
+  // Scan UTC in 15-minute steps; all configured session opens align to this grid, and IANA rules handle DST.
   const start = Math.floor(timestamp / 60_000) * 60_000 + 60_000;
   const alignedStart = Math.ceil(start / 900_000) * 900_000;
   for (let i = 0; i < 60 * 8; i++) {
@@ -242,17 +242,17 @@ export function DynamicScheduleView(props: Props) {
   const overlap = sessions.filter((s) => s.active).length > 1;
   const readiness = useMemo(() => {
     const five = [
-      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, props.nowMs),
-      assess('SCALP', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.trades5m, props.nowMs),
-      assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.trades5m, props.nowMs),
+      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
+      assess('SCALP', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
+      assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
     ];
     const fifteen = [
-      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, props.nowMs),
-      assess('SCALP', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.trades15m, props.nowMs),
-      assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.trades15m, props.nowMs),
+      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
+      assess('SCALP', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
+      assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
     ];
     return [{ interval: '5m' as const, items: five }, { interval: '15m' as const, items: fifteen }];
-  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, props.nowMs]);
+  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, scheduleMinuteMs]);
 
   useEffect(() => {
     const current = new Set<string>();
