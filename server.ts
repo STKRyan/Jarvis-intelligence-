@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
+import { createServer } from 'http';
+import WebSocket, { WebSocketServer } from 'ws';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -1520,9 +1522,126 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
   });
 });
 
+// ---------- Direct Exchange WebSocket Market Stream (no Redis) ----------
+// One upstream Binance combined stream is shared by all browser clients.
+// The browser connects only to this Express server; exchange credentials are not needed.
+const marketWss = new WebSocketServer({ noServer: true });
+const browserMarketClients = new Set<WebSocket>();
+let exchangeSocket: WebSocket | null = null;
+let exchangeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let exchangeReconnectDelayMs = 2_000;
+let exchangeStreamStarted = false;
+
+const STREAM_SYMBOLS = ['btcusdt', 'ethusdt', 'solusdt', 'xrpusdt', 'dogeusdt', 'bnbusdt'];
+const EXCHANGE_STREAM_URL =
+  'wss://stream.binance.com:9443/stream?streams=' +
+  STREAM_SYMBOLS.map((symbol) => `${symbol}@ticker`).join('/');
+
+function broadcastMarketUpdate(payload: unknown): void {
+  const message = JSON.stringify(payload);
+  for (const client of browserMarketClients) {
+    if (client.readyState === WebSocket.OPEN) client.send(message);
+  }
+}
+
+function connectExchangeStream(): void {
+  if (exchangeSocket && (exchangeSocket.readyState === WebSocket.OPEN || exchangeSocket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+
+  const socket = new WebSocket(EXCHANGE_STREAM_URL);
+  exchangeSocket = socket;
+
+  socket.on('open', () => {
+    exchangeReconnectDelayMs = 2_000;
+    broadcastMarketUpdate({ type: 'connection', connected: true, source: 'binance', timestamp: Date.now() });
+    console.info('[market-ws] Connected to Binance combined ticker stream.');
+  });
+
+  socket.on('message', (raw) => {
+    try {
+      const envelope = JSON.parse(raw.toString()) as {
+        data?: {
+          s?: string;
+          c?: string;
+          P?: string;
+          q?: string;
+          h?: string;
+          l?: string;
+        };
+      };
+      const ticker = envelope.data;
+      if (!ticker?.s || !ticker.c) return;
+      const symbol = ticker.s.replace(/USDT$/, '');
+      const price = Number(ticker.c);
+      if (!Number.isFinite(price) || price <= 0) return;
+
+      const marketPrice = {
+        price,
+        change24h: Number(ticker.P ?? 0),
+        volume24h: Number(ticker.q ?? 0),
+        high24h: Number(ticker.h ?? price),
+        low24h: Number(ticker.l ?? price),
+      };
+      broadcastMarketUpdate({
+        type: 'market-ticker',
+        source: 'binance',
+        timestamp: Date.now(),
+        prices: { [symbol]: marketPrice },
+      });
+    } catch (error) {
+      console.warn('[market-ws] Ignored malformed exchange message.');
+    }
+  });
+
+  socket.on('error', (error) => {
+    console.warn('[market-ws] Exchange socket error:', error.message);
+  });
+
+  socket.on('close', () => {
+    if (exchangeSocket === socket) exchangeSocket = null;
+    broadcastMarketUpdate({ type: 'connection', connected: false, source: 'binance', timestamp: Date.now() });
+    if (exchangeReconnectTimer) clearTimeout(exchangeReconnectTimer);
+    exchangeReconnectTimer = setTimeout(() => {
+      exchangeReconnectDelayMs = Math.min(exchangeReconnectDelayMs * 2, 30_000);
+      connectExchangeStream();
+    }, exchangeReconnectDelayMs);
+  });
+}
+
 // ---------- Vite Dev Middleware / Production Static Hosting ----------
 
 async function startServer() {
+  const httpServer = createServer(app);
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (pathname !== '/ws/market') {
+      socket.destroy();
+      return;
+    }
+    marketWss.handleUpgrade(request, socket, head, (client) => {
+      marketWss.emit('connection', client, request);
+    });
+  });
+
+  marketWss.on('connection', (client) => {
+    browserMarketClients.add(client);
+    client.send(JSON.stringify({
+      type: 'connection',
+      connected: exchangeSocket?.readyState === WebSocket.OPEN,
+      source: 'binance',
+      timestamp: Date.now(),
+    }));
+    client.on('close', () => browserMarketClients.delete(client));
+    client.on('error', () => browserMarketClients.delete(client));
+  });
+
+  if (!exchangeStreamStarted) {
+    exchangeStreamStarted = true;
+    connectExchangeStream();
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1538,8 +1657,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Jarvis Enterprises 3.0 server running on http://localhost:${PORT}`);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Jarvis Enterprises 3.0 Express + WebSocket server running on port ${PORT}`);
   });
 }
 
