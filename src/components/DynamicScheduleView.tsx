@@ -48,6 +48,7 @@ type Readiness = {
 };
 
 const SETTINGS_KEY = 'jarvis.dynamicSchedule.settings.v1';
+const AUDIT_KEY = 'jarvis.dynamicSchedule.audit.v1';
 const SESSION_DEFS = [
   { id: 'asia', label: 'Asia / Tokyo', zone: 'Asia/Tokyo', open: 9 * 60, close: 15 * 60 },
   { id: 'london', label: 'London', zone: 'Europe/London', open: 8 * 60, close: 17 * 60 },
@@ -60,6 +61,15 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   sound: true,
   desktop: false,
 };
+
+function readAudit(): Array<{ id: string; at: number; text: string; level: string }> {
+  try {
+    const raw = localStorage.getItem(AUDIT_KEY);
+    return raw ? (JSON.parse(raw) as Array<{ id: string; at: number; text: string; level: string }>).slice(0, 100) : [];
+  } catch {
+    return [];
+  }
+}
 
 function readSettings(): NotificationSettings {
   try {
@@ -231,7 +241,7 @@ function playAlertTone() {
 export function DynamicScheduleView(props: Props) {
   const [settings, setSettings] = useState<NotificationSettings>(readSettings);
   const [showSettings, setShowSettings] = useState(false);
-  const [audit, setAudit] = useState<Array<{ id: string; at: number; text: string; level: string }>>([]);
+  const [audit, setAudit] = useState<Array<{ id: string; at: number; text: string; level: string }>>(readAudit);
   const previousReady = useRef<Set<string>>(new Set());
   const initialized = useRef(false);
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -239,6 +249,10 @@ export function DynamicScheduleView(props: Props) {
   useEffect(() => {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* storage unavailable */ }
   }, [settings]);
+
+  useEffect(() => {
+    try { localStorage.setItem(AUDIT_KEY, JSON.stringify(audit.slice(0, 100))); } catch { /* storage unavailable */ }
+  }, [audit]);
 
   const scheduleMinuteMs = Math.floor(props.nowMs / 60_000) * 60_000;
   const sessions = useMemo(() => SESSION_DEFS.map((session) => ({
@@ -261,7 +275,7 @@ export function DynamicScheduleView(props: Props) {
       assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
     ];
     return [{ interval: '5m' as const, items: five }, { interval: '15m' as const, items: fifteen }];
-  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, scheduleMinuteMs]);
+  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, scheduleMinuteMs, overlap]);
 
   useEffect(() => {
     const current = new Set<string>();
