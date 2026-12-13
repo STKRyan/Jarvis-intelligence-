@@ -477,6 +477,7 @@ export interface JarvisBackupPayload {
 
 export type ActiveTab =
   | 'overview'
+  | 'schedule'
   | 'arena'
   | 'live5m'
   | 'live15m'
