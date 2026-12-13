@@ -284,16 +284,21 @@ export function DynamicScheduleView(props: Props) {
         const key = props.symbol + ':' + group.interval + ':' + item.strategy;
         if (item.status === 'PRIMED') {
           current.add(key);
-          if (initialized.current && !previousReady.current.has(key) && settings.enabled[item.strategy]) {
+          if (initialized.current && !previousReady.current.has(key)) {
             const priority = settings.priority[item.strategy];
             const severity = priority === 'critical' ? 'critical' : priority === 'high' ? 'warning' : 'info';
-            const message = `\u26a1 ${item.strategy} READY — ${props.symbol} ${group.interval}: ${item.score}% evidence. ${item.reason}`;
-            props.onNotify(message, severity);
-            setAudit((old) => [{ id: key + ':' + scheduleMinuteMs, at: scheduleMinuteMs, text: message, level: priority }, ...old].slice(0, 20));
-            if (settings.sound) playAlertTone();
-            if (settings.desktop && 'Notification' in window && Notification.permission === 'granted') {
-              try { new Notification('Jarvis Enterprises', { body: message, tag: key }); } catch { /* ignored */ }
+            const enabled = settings.enabled[item.strategy];
+            const message = enabled
+              ? `\u26a1 ${item.strategy} READY — ${props.symbol} ${group.interval}: ${item.score}% evidence. ${item.reason}`
+              : `${item.strategy} primed for ${props.symbol} ${group.interval}, but its notification is disabled.`;
+            if (enabled) {
+              props.onNotify(message, severity);
+              if (settings.sound) playAlertTone();
+              if (settings.desktop && 'Notification' in window && Notification.permission === 'granted') {
+                try { new Notification('Jarvis Enterprises', { body: message, tag: key }); } catch { /* ignored */ }
+              }
             }
+            setAudit((old) => [{ id: key + ':' + scheduleMinuteMs, at: scheduleMinuteMs, text: message, level: enabled ? priority : 'suppressed' }, ...old].slice(0, 20));
           }
         }
       }
