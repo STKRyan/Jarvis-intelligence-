@@ -28,6 +28,9 @@ type Props = {
   kings5m: KingsFiveCandleAnalysis;
   kings15m: KingsFiveCandleAnalysis;
   bookMetrics: OrderBookMetrics | null;
+  bookIsLive: boolean;
+  feed5mLive: boolean;
+  feed15mLive: boolean;
   trades5m: PaperTrade[];
   trades15m: PaperTrade[];
   nowMs: number;
@@ -95,8 +98,9 @@ function isOpen(timestamp: number, zone: string, open: number, close: number) {
 function nextSessionOpen(timestamp: number, zone: string, open: number) {
   // Scan UTC minutes so local daylight-saving changes are handled by Intl/IANA time-zone rules.
   const start = Math.floor(timestamp / 60_000) * 60_000 + 60_000;
-  for (let i = 0; i < 60 * 48; i++) {
-    const candidate = start + i * 60_000;
+  const alignedStart = Math.ceil(start / 900_000) * 900_000;
+  for (let i = 0; i < 60 * 8; i++) {
+    const candidate = alignedStart + i * 900_000;
     const p = localParts(candidate, zone);
     if (p.weekday !== 'Sat' && p.weekday !== 'Sun' && p.hour * 60 + p.minute === open) return candidate;
   }
@@ -141,6 +145,8 @@ function assess(
   tech: TechnicalMetrics,
   kings: KingsFiveCandleAnalysis,
   book: OrderBookMetrics | null,
+  bookIsLive: boolean,
+  feedIsLive: boolean,
   trades: PaperTrade[],
   nowMs: number,
 ): Readiness {
@@ -148,11 +154,11 @@ function assess(
   const move = Math.abs(momentumPct(candles));
   const freshMs = interval === '5m' ? 10 * 60_000 : 30 * 60_000;
   const last = candles[candles.length - 1];
-  const fresh = Boolean(last && nowMs - last.closeTime <= freshMs && nowMs - last.closeTime >= -freshMs);
+  const fresh = Boolean(feedIsLive && last && nowMs - last.closeTime <= freshMs && nowMs - last.closeTime >= -freshMs);
   const depthUsd = book ? book.totalBidNotional + book.totalAskNotional : 0;
   const spread = book?.spreadBps ?? Number.POSITIVE_INFINITY;
   const imbalance = Math.abs(book?.imbalanceRatio ?? 0);
-  const hasLiveBook = Boolean(book && depthUsd > 0 && spread >= 0);
+  const hasLiveBook = Boolean(bookIsLive && book && depthUsd > 0 && spread >= 0);
   let score = 0;
   const blockers: string[] = [];
 
@@ -225,27 +231,28 @@ export function DynamicScheduleView(props: Props) {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* storage unavailable */ }
   }, [settings]);
 
+  const scheduleMinuteMs = Math.floor(props.nowMs / 60_000) * 60_000;
   const sessions = useMemo(() => SESSION_DEFS.map((session) => ({
     ...session,
-    active: isOpen(props.nowMs, session.zone, session.open, session.close),
-    nextOpen: nextSessionOpen(props.nowMs, session.zone, session.open),
-    localTime: formatTime(props.nowMs, session.zone),
-  })), [props.nowMs]);
+    active: isOpen(scheduleMinuteMs, session.zone, session.open, session.close),
+    nextOpen: nextSessionOpen(scheduleMinuteMs, session.zone, session.open),
+    localTime: formatTime(scheduleMinuteMs, session.zone),
+  })), [scheduleMinuteMs]);
 
   const overlap = sessions.filter((s) => s.active).length > 1;
   const readiness = useMemo(() => {
     const five = [
-      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.trades5m, props.nowMs),
+      assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, props.nowMs),
       assess('SCALP', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.trades5m, props.nowMs),
       assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.trades5m, props.nowMs),
     ];
     const fifteen = [
-      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.trades15m, props.nowMs),
+      assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, props.nowMs),
       assess('SCALP', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.trades15m, props.nowMs),
       assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.trades15m, props.nowMs),
     ];
     return [{ interval: '5m' as const, items: five }, { interval: '15m' as const, items: fifteen }];
-  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.trades5m, props.trades15m, props.nowMs]);
+  }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, props.nowMs]);
 
   useEffect(() => {
     const current = new Set<string>();
@@ -259,7 +266,7 @@ export function DynamicScheduleView(props: Props) {
             const severity = priority === 'critical' ? 'critical' : priority === 'high' ? 'warning' : 'info';
             const message = `\u26a1 ${item.strategy} READY — ${props.symbol} ${group.interval}: ${item.score}% evidence. ${item.reason}`;
             props.onNotify(message, severity);
-            setAudit((old) => [{ id: key + ':' + props.nowMs, at: props.nowMs, text: message, level: priority }, ...old].slice(0, 20));
+            setAudit((old) => [{ id: key + ':' + scheduleMinuteMs, at: scheduleMinuteMs, text: message, level: priority }, ...old].slice(0, 20));
             if (settings.sound) playAlertTone();
             if (settings.desktop && 'Notification' in window && Notification.permission === 'granted') {
               try { new Notification('Jarvis Enterprises', { body: message, tag: key }); } catch { /* ignored */ }
@@ -270,11 +277,12 @@ export function DynamicScheduleView(props: Props) {
     }
     previousReady.current = current;
     initialized.current = true;
-  }, [readiness, settings, props.symbol, props.nowMs, props.onNotify]);
+  }, [readiness, settings, props.symbol, scheduleMinuteMs, props.onNotify]);
 
   const currentSession = sessions.filter((s) => s.active).map((s) => s.label).join(' + ') || 'Between major sessions';
   const nextSession = sessions.filter((s) => s.nextOpen !== null).sort((a, b) => (a.nextOpen ?? 0) - (b.nextOpen ?? 0))[0];
   const clock = new Intl.DateTimeFormat('en-US', { timeZone: browserZone, hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }).format(new Date(props.nowMs));
+  const readyNow = readiness.flatMap((group) => group.items.filter((item) => item.status === 'PRIMED').map((item) => `${group.interval} ${item.strategy}`));
 
   const toggle = (strategy: Strategy) => setSettings((s) => ({ ...s, enabled: { ...s.enabled, [strategy]: !s.enabled[strategy] } }));
   const setPriority = (strategy: Strategy, priority: Priority) => setSettings((s) => ({ ...s, priority: { ...s.priority, [strategy]: priority } }));
@@ -311,9 +319,9 @@ export function DynamicScheduleView(props: Props) {
           <p className="mt-1 text-xs text-slate-500">{overlap ? 'Session overlap detected' : 'Single-session / off-session monitoring'}</p>
         </div>
         <div className="obsidian-panel rounded-xl p-4">
-          <p className="text-[11px] uppercase tracking-wider text-slate-500">Next session open</p>
-          <p className="mt-2 text-sm font-semibold text-white">{nextSession?.nextOpen ? formatTime(nextSession.nextOpen, nextSession.zone) : 'No upcoming open found'}</p>
-          <p className="mt-1 text-xs text-slate-500">{nextSession?.label ?? 'Session calendar'}</p>
+          <p className="text-[11px] uppercase tracking-wider text-slate-500">Next opportunity window</p>
+          <p className="mt-2 text-sm font-semibold text-white">{readyNow.length ? readyNow.join(' · ') : 'No strategy currently primed'}</p>
+          <p className="mt-1 text-xs text-slate-500">{readyNow.length ? 'Ready now — live gates passed' : nextSession?.nextOpen ? `Next session: ${formatTime(nextSession.nextOpen, nextSession.zone)}` : 'Monitoring for verified conditions'}</p>
         </div>
       </div>
 
