@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Bell, BellOff, CalendarClock, Clock3, Globe2, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { Activity, Bell, CalendarClock, Globe2, ShieldCheck, Volume2 } from 'lucide-react';
 import type {
   Candle,
   KingsFiveCandleAnalysis,
   MarketInterval,
-  MarketPrice,
   OrderBookMetrics,
   PaperTrade,
   TechnicalMetrics,
@@ -21,7 +20,7 @@ type NotificationSettings = {
 
 type Props = {
   symbol: string;
-  price?: MarketPrice;
+  visible: boolean;
   candles5m: Candle[];
   candles15m: Candle[];
   tech5m: TechnicalMetrics;
@@ -279,6 +278,8 @@ export function DynamicScheduleView(props: Props) {
 
   const toggle = (strategy: Strategy) => setSettings((s) => ({ ...s, enabled: { ...s.enabled, [strategy]: !s.enabled[strategy] } }));
   const setPriority = (strategy: Strategy, priority: Priority) => setSettings((s) => ({ ...s, priority: { ...s.priority, [strategy]: priority } }));
+
+  if (!props.visible) return null;
 
   return (
     <div className="space-y-5">
