@@ -274,12 +274,12 @@ export function DynamicScheduleView(props: Props) {
     const five = [
       assess('SNIPE', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs, overlap),
       assess('SCALP', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs, overlap),
-      assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs),
+      assess('INITIAL CALL', '5m', props.candles5m, props.tech5m, props.kings5m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.trades5m, scheduleMinuteMs, overlap),
     ];
     const fifteen = [
       assess('SNIPE', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs, overlap),
       assess('SCALP', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs, overlap),
-      assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs),
+      assess('INITIAL CALL', '15m', props.candles15m, props.tech15m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed15mLive, props.trades15m, scheduleMinuteMs, overlap),
     ];
     return [{ interval: '5m' as const, items: five }, { interval: '15m' as const, items: fifteen }];
   }, [props.candles5m, props.candles15m, props.tech5m, props.tech15m, props.kings5m, props.kings15m, props.bookMetrics, props.bookIsLive, props.feed5mLive, props.feed15mLive, props.trades5m, props.trades15m, scheduleMinuteMs, overlap]);
