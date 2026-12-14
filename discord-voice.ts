@@ -28,11 +28,12 @@ const voiceClient = new Client({
 });
 
 let loginStarted = false;
+const voiceConnectInFlight = new Map<string, Promise<void>>();
 let resolveClientReady!: () => void;
 const clientReady = new Promise<void>((resolve) => {
   resolveClientReady = resolve;
 });
-voiceClient.once('ready', () => {
+voiceClient.once('clientReady', () => {
   console.info(`[discord-voice] Jarvis Gateway online as ${voiceClient.user?.tag ?? 'unknown'}.`);
   console.info('[discord-voice] Audio dependency report:', generateDependencyReport());
   resolveClientReady();
@@ -101,10 +102,30 @@ function attachConnectionDiagnostics(guildId: string, connection: ReturnType<typ
 }
 
 export async function connectJarvisVoice(guildId: string): Promise<void> {
-  if (!/^\d{17,20}$/.test(guildId)) {
+  if (!/^\\d{17,20}$/.test(guildId)) {
     throw new Error('Discord did not provide a valid server ID for this /join request.');
   }
 
+  // Discord can deliver duplicate /join interactions. Never tear down a live
+  // signalling/connecting session just because another request arrived.
+  const inFlight = voiceConnectInFlight.get(guildId);
+  if (inFlight) {
+    console.info('[discord-voice] Joining already in progress; sharing the existing handshake:', { guildId });
+    return inFlight;
+  }
+
+  const attempt = connectJarvisVoiceOnce(guildId);
+  voiceConnectInFlight.set(guildId, attempt);
+  try {
+    await attempt;
+  } finally {
+    if (voiceConnectInFlight.get(guildId) === attempt) {
+      voiceConnectInFlight.delete(guildId);
+    }
+  }
+}
+
+async function connectJarvisVoiceOnce(guildId: string): Promise<void> {
   await waitForGatewayReady();
   const guild = await voiceClient.guilds.fetch(guildId);
   const channel = await guild.channels.fetch(JARVIS_VOICE_CHANNEL_ID);
@@ -113,22 +134,28 @@ export async function connectJarvisVoice(guildId: string): Promise<void> {
     throw new Error('The configured Jarvis voice channel was not found as a voice channel in this server.');
   }
 
-  const existing = getVoiceConnection(guild.id);
-  if (existing?.state.status === VoiceConnectionStatus.Ready) {
-    console.info('[discord-voice] Reusing existing Ready connection:', { guildId, channelId: JARVIS_VOICE_CHANNEL_ID });
-    return;
+  let connection = getVoiceConnection(guild.id);
+  if (connection && connection.state.status !== VoiceConnectionStatus.Destroyed) {
+    console.info('[discord-voice] Reusing existing voice connection instead of restarting handshake:', {
+      guildId,
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      connectionStatus: connection.state.status,
+    });
+  } else {
+    connection = joinVoiceChannel({
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      guildId: guild.id,
+      adapterCreator: guild.voiceAdapterCreator,
+      selfDeaf: true,
+      selfMute: false,
+    });
+    attachConnectionDiagnostics(guild.id, connection);
+    console.info('[discord-voice] Created one voice connection; awaiting Discord voice handshake:', {
+      guildId,
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      initialState: connection.state.status,
+    });
   }
-  existing?.destroy();
-
-  const connection = joinVoiceChannel({
-    channelId: JARVIS_VOICE_CHANNEL_ID,
-    guildId: guild.id,
-    adapterCreator: guild.voiceAdapterCreator,
-    // Self-deaf only suppresses incoming audio; it does not block outbound audio.
-    selfDeaf: true,
-    selfMute: false,
-  });
-  attachConnectionDiagnostics(guild.id, connection);
 
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, CONNECT_TIMEOUT_MS);
@@ -138,15 +165,23 @@ export async function connectJarvisVoice(guildId: string): Promise<void> {
       connectionStatus: connection.state.status,
     });
   } catch (error) {
-    connection.destroy();
+    const state = connection.state;
     const reason = error instanceof Error ? error.message : 'Unknown voice connection error.';
-    console.error('[discord-voice] Voice handshake did not reach Ready:', {
+    const stateDetails = {
       guildId: guild.id,
       channelId: JARVIS_VOICE_CHANNEL_ID,
-      lastConnectionState: connection.state.status,
+      lastConnectionState: state.status,
+      stateDetail: state.status === VoiceConnectionStatus.Signalling
+        ? 'Waiting for Discord voice server signalling to complete.'
+        : state.status === VoiceConnectionStatus.Connecting
+          ? 'Voice server signalling completed; waiting for the UDP transport and voice WebSocket to become Ready.'
+          : 'Connection did not reach Ready before the timeout.',
       reason,
-    });
-    throw new Error(`Jarvis could not establish the voice connection: ${reason}`);
+    };
+    console.error('[discord-voice] Voice handshake timeout; preserving connection for recovery and diagnostics:', stateDetails);
+    // Do not destroy on timeout. @discordjs/voice owns reconnect transitions;
+    // a later /join should observe and reuse this connection, not restart it.
+    throw new Error(`Jarvis voice handshake timed out in ${state.status}: ${reason}`);
   }
 }
 
