@@ -95,6 +95,7 @@ function makeDiscordEmbed(snapshot: Omit<EnrichedMarketSnapshot, 'discordEmbeds'
       field('15m RSI / Connors', `${fifteen.rsi?.toFixed(1) ?? 'warming'} / ${fifteen.connorsRsi?.toFixed(1) ?? 'warming'}`),
       field('5m SMA / EMA', `${five.sma20 ? money(five.sma20) : 'warming'} / ${five.ema20 ? money(five.ema20) : 'warming'}`),
       field('15m SMA / EMA', `${fifteen.sma20 ? money(fifteen.sma20) : 'warming'} / ${fifteen.ema20 ? money(fifteen.ema20) : 'warming'}`),
+      field('5m / 15m VWAP', `${five.vwap ? money(five.vwap) : 'warming'} / ${fifteen.vwap ? money(fifteen.vwap) : 'warming'}`),
       field('5m Support', snapshot.timeframes['5m'].analysis.structure.supports.slice(0, 2).map((x) => money(x.price)).join(' · ') || 'Not established'),
       field('5m Resistance', snapshot.timeframes['5m'].analysis.structure.resistances.slice(0, 2).map((x) => money(x.price)).join(' · ') || 'Not established'),
       field('15m Patterns', snapshot.timeframes['15m'].analysis.patterns.map((x) => `${x.type} · ${x.status}`).join('\n') || 'No confirmed pattern'),
