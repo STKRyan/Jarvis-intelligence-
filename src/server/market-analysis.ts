@@ -102,7 +102,20 @@ export function analyzeOhlcv(candles: OhlcvCandle[], symbol: string, timeframe: 
   const volumeSma = sma(volumes, 20);
   let cumulativePriceVolume = 0;
   let cumulativeVolume = 0;
+  let currentSessionKey = '';
+  const sessionForTime = (time: number) => {
+    const date = new Date(time);
+    const hour = date.getUTCHours();
+    const sessionName = hour < 7 ? 'asia' : hour < 13 ? 'london' : hour < 21 ? 'new-york' : 'late-new-york';
+    return { name: sessionName, key: `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}-${sessionName}` };
+  };
   const vwap: Array<number | null> = candles.map((candle) => {
+    const session = sessionForTime(candle.time);
+    if (session.key !== currentSessionKey) {
+      currentSessionKey = session.key;
+      cumulativePriceVolume = 0;
+      cumulativeVolume = 0;
+    }
     const typicalPrice = (candle.high + candle.low + candle.close) / 3;
     cumulativePriceVolume += typicalPrice * candle.volume;
     cumulativeVolume += candle.volume;
@@ -140,9 +153,7 @@ export function analyzeOhlcv(candles: OhlcvCandle[], symbol: string, timeframe: 
   };
   detect(pivots.highs, 'double-top');
   detect(pivots.lows, 'double-bottom');
-  const date = new Date(last.time);
-  const hour = date.getUTCHours();
-  const session = hour < 7 ? 'asia' : hour < 13 ? 'london' : hour < 21 ? 'new-york' : 'late-new-york';
+  const session = sessionForTime(last.time).name;
   const currentVolume = last.volume;
   return {
     symbol, timeframe, timestamp: last.time, price: last.close, session,
