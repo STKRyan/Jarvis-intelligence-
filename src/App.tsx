@@ -336,6 +336,7 @@ export default function App() {
   const timer15m = useMemo(() => getRoundCountdown('15m', nowMs), [nowMs]);
 
   const activeCandles = timeframe === '15m' ? candles15m : candles5m;
+  const activeServerAnalysis = marketStream.snapshots[activeSymbol]?.timeframes[timeframe === '15m' ? '15m' : '5m']?.analysis;
   const activeTrades = timeframe === '15m' ? trades15m : trades5m;
   const activeSkips = timeframe === '15m' ? skips15m : skips5m;
   const activeCash = timeframe === '15m' ? cash15m : cash5m;
@@ -441,6 +442,32 @@ export default function App() {
   // ---------- Fetch SEPARATE 5m & 15m Candles + Order Book ----------
   const fetchMarketData = useCallback(
     async (symbol: string) => {
+      const canonical = marketStream.snapshots[symbol];
+      if (canonical) {
+        const next5 = canonical.timeframes['5m']?.candles ?? [];
+        const next15 = canonical.timeframes['15m']?.candles ?? [];
+        if (next5.length >= 15) setCandles5m(next5);
+        if (next15.length >= 15) setCandles15m(next15);
+        setChartSource('binance');
+        setPriceSource('binance');
+        setLastUpdated(canonical.timestamp);
+        const exchange = canonical.exchange as Record<string, any>;
+        const rawBids = Array.isArray(exchange.top5_bid_levels)
+          ? exchange.top5_bid_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+          : [];
+        const rawAsks = Array.isArray(exchange.top5_ask_levels)
+          ? exchange.top5_ask_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+          : [];
+        if (rawBids.length && rawAsks.length) {
+          const parsedBook = analyzeOrderBook(rawBids, rawAsks);
+          setBids(parsedBook.bids);
+          setAsks(parsedBook.asks);
+          setBookMetrics(parsedBook.metrics);
+          setAnomalies(detectAnomalies(symbol, next5, parsedBook.metrics, prices[symbol]));
+        }
+        return;
+      }
+
       const pair = `${symbol}USDT`;
       let next5: Candle[] = [];
       let next15: Candle[] = [];
@@ -514,7 +541,7 @@ export default function App() {
         }
       }
     },
-    [announce, prices]
+    [announce, prices, marketStream.snapshots]
   );
 
   // ---------- Parallel 7-Market Best-Setup Scanner ----------
@@ -616,6 +643,58 @@ export default function App() {
       // Keep last reading silently; brain abstains honestly if unavailable
     }
   }, []);
+
+  // One canonical WebSocket snapshot updates both chart timeframes and order-flow context.
+  useEffect(() => {
+    const snapshot = marketStream.snapshots[activeSymbol];
+    if (!snapshot) return;
+    const five = snapshot.timeframes['5m']?.candles ?? [];
+    const fifteen = snapshot.timeframes['15m']?.candles ?? [];
+    if (five.length >= 2) setCandles5m(five);
+    if (fifteen.length >= 2) setCandles15m(fifteen);
+    setChartSource('binance');
+    setPriceSource('binance');
+    setLastUpdated(snapshot.timestamp);
+
+    const exchange = snapshot.exchange as Record<string, any>;
+    const rawBids = Array.isArray(exchange.top5_bid_levels)
+      ? exchange.top5_bid_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+      : [];
+    const rawAsks = Array.isArray(exchange.top5_ask_levels)
+      ? exchange.top5_ask_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+      : [];
+    if (rawBids.length && rawAsks.length) {
+      const parsed = analyzeOrderBook(rawBids, rawAsks);
+      setBids(parsed.bids);
+      setAsks(parsed.asks);
+      setBookMetrics(parsed.metrics);
+      setAnomalies(detectAnomalies(activeSymbol, five, parsed.metrics, prices[activeSymbol]));
+    }
+
+    const cb = snapshot.coinbase as Record<string, any>;
+    const buy = Number(cb.buy_notional ?? 0);
+    const sell = Number(cb.sell_notional ?? 0);
+    const total = buy + sell;
+    setCoinbaseFlow({
+      available: Boolean(cb.available),
+      symbol: activeSymbol,
+      product: typeof cb.product === 'string' ? cb.product : undefined,
+      timestamp: snapshot.timestamp,
+      freshnessSec: Number.isFinite(Number(cb.trade_age)) ? Number(cb.trade_age) : undefined,
+      bestBid: Number.isFinite(Number(cb.bid)) ? Number(cb.bid) : undefined,
+      bestAsk: Number.isFinite(Number(cb.ask)) ? Number(cb.ask) : undefined,
+      spreadBps: Number.isFinite(Number(cb.spread_pct)) ? Number(cb.spread_pct) * 100 : undefined,
+      takerBuyUsd: buy,
+      takerSellUsd: sell,
+      tradeBuyPct: total > 0 ? (buy / total) * 100 : undefined,
+      top3BidUsd: Number.isFinite(Number(cb.top3_bid_depth_usd)) ? Number(cb.top3_bid_depth_usd) : undefined,
+      top3AskUsd: Number.isFinite(Number(cb.top3_ask_depth_usd)) ? Number(cb.top3_ask_depth_usd) : undefined,
+      top3Imbalance: Number.isFinite(Number(cb.top3_imbalance)) ? Number(cb.top3_imbalance) : undefined,
+      flowSupportsWall: cb.persistent_book_side === 'UP' ? 'BID_CONFIRMED'
+        : cb.persistent_book_side === 'DOWN' ? 'ASK_CONFIRMED' : 'UNCONFIRMED',
+      reason: typeof cb.reason === 'string' ? cb.reason : undefined,
+    });
+  }, [marketStream.snapshots, activeSymbol, prices]);
 
   const handleRefreshAll = useCallback(async () => {
     setRefreshing(true);
@@ -1848,6 +1927,7 @@ export default function App() {
                   </div>
                   <CandlestickChart
                     candles={activeCandles}
+                    analysis={activeServerAnalysis}
                     fiveCandle={activeKings}
                     symbol={activeSymbol}
                     interval={timeframe}
@@ -2036,6 +2116,7 @@ export default function App() {
                   <div className="overflow-hidden rounded-lg border border-white/[0.07]">
                     <CandlestickChart
                       candles={activeCandles}
+                      analysis={activeServerAnalysis}
                       fiveCandle={activeKings}
                       symbol={activeSymbol}
                       interval={timeframe}
