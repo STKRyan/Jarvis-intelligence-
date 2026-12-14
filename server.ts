@@ -280,6 +280,20 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/interactions', (req: Request, res: Response) => {
+  // Discord ping validation
+  if (req.body?.type === 1) {
+    return res.status(200).json({ type: 1 });
+  }
+  // Handle command execution
+  return res.status(200).json({
+    type: 4,
+    data: {
+      content: 'Jarvis Enterprises Command Received.',
+    },
+  });
+});
+
 app.get('/api/market/klines', async (req: Request, res: Response) => {
   const pair = sanitizePair(req.query.symbol);
   const rawInterval = String(req.query.interval ?? '5m');
