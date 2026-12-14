@@ -695,7 +695,7 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
       `Support: ${money(support)} · Resistance: ${money(resistance)}`,
       `Feed updated: <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
       'Paper-only market evidence. Not a BUY/SELL instruction or trade execution.',
-    ].join('\\n');
+    ].join('\n');
     res.status(200).json(discordReply(content));
     return;
   }
