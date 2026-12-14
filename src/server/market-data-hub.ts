@@ -212,8 +212,8 @@ export class MarketDataHub extends EventEmitter {
         const asks = (depth.asks ?? []).slice(0, 5).map((row: any) => ({ price: Number(row[0]), size: Number(row[1]), notional: Number(row[0]) * Number(row[1]) }));
         exchange.top5_bid_levels = bids;
         exchange.top5_ask_levels = asks;
-        const bidDepth = bids.reduce((sum, level) => sum + level.notional, 0);
-        const askDepth = asks.reduce((sum, level) => sum + level.notional, 0);
+        const bidDepth = bids.reduce((sum: number, level: { notional: number }) => sum + level.notional, 0);
+        const askDepth = asks.reduce((sum: number, level: { notional: number }) => sum + level.notional, 0);
         exchange.top5_bid_depth_usd = bidDepth;
         exchange.top5_ask_depth_usd = askDepth;
         exchange.top5_imbalance = (bidDepth - askDepth) / Math.max(1, bidDepth + askDepth);
