@@ -3,6 +3,9 @@ import { Buffer } from 'node:buffer';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
+import { createServer } from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
+import { MarketDataHub } from './src/server/market-data-hub.ts';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -13,6 +16,12 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
+const marketDataHub = new MarketDataHub();
+const httpServer = createServer(app);
+const marketWss = new WebSocketServer({ noServer: true });
+let marketDiscordMessageId: string | null = null;
+let marketDiscordLastSentAt = 0;
+let marketDiscordPublishBusy = false;
 app.use(express.json({
   limit: '2mb',
   // Preserve the exact original bytes for Discord's Ed25519 request verification.
@@ -143,6 +152,188 @@ type MarketPricesPayload = {
 
 const MARKET_PRICE_CACHE_TTL_MS = 10_000;
 const MARKET_PRICE_STALE_TTL_MS = 60_000;
+// ---------- Canonical market-data service and fan-out ----------
+// MarketDataHub owns public provider polling, normalized cache, analysis and fan-out.
+app.get('/api/market/snapshot', (req: Request, res: Response) => {
+  const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const snapshot = marketDataHub.getSnapshot(symbol);
+  if (!snapshot) {
+    res.status(503).json({ status: 'warming', symbol, error: 'Waiting for the canonical market-data service.' });
+    return;
+  }
+  res.json(snapshot);
+});
+
+app.get('/api/market/prices', (req: Request, res: Response) => {
+  const requested = String(req.query.symbols ?? 'BTC,ETH,SOL,XRP,DOGE,BNB,HYPE')
+    .split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
+  const all = marketDataHub.getPrices();
+  const prices = Object.fromEntries(requested.filter((symbol) => all[symbol]).map((symbol) => [symbol, all[symbol]]));
+  if (!Object.keys(prices).length) {
+    res.status(503).json({ source: 'unavailable', dataSource: 'canonical-market-data', status: 'warming', prices: {} });
+    return;
+  }
+  res.json({ source: 'binance', dataSource: 'canonical-market-data', secondarySource: 'coinbase-orderflow', timestamp: Date.now(), status: 'ok', prices });
+});
+
+app.get('/api/market/klines', (req: Request, res: Response) => {
+  const symbol = String(req.query.symbol ?? 'BTCUSDT').toUpperCase().replace(/USDT$/, '').replace(/[^A-Z0-9]/g, '');
+  const interval = String(req.query.interval ?? '5m') === '15m' ? '15m' : '5m';
+  // Keep the full 140-bar window aligned with server-computed indicator arrays.
+  const limit = 140;
+  const snapshot = marketDataHub.getSnapshot(symbol);
+  const candles = snapshot?.timeframes[interval].candles ?? [];
+  if (!snapshot || candles.length < 2) {
+    res.status(503).json({ source: 'unavailable', symbol, interval, timestamp: Date.now(), candles: [] });
+    return;
+  }
+  res.json({ source: 'binance', symbol: `${symbol}USDT`, interval, timestamp: snapshot.timestamp, candles: candles.slice(-limit) });
+});
+
+app.get('/api/market/depth', async (req: Request, res: Response) => {
+  const symbol = String(req.query.symbol ?? 'BTCUSDT').toUpperCase().replace(/USDT$/, '').replace(/[^A-Z0-9]/g, '');
+  await marketDataHub.refreshAuxiliary(symbol);
+  const snapshot = marketDataHub.getSnapshot(symbol);
+  const exchange = snapshot?.exchange ?? {};
+  const bids = Array.isArray((exchange as any).top5_bid_levels)
+    ? (exchange as any).top5_bid_levels.map((x: any) => [Number(x.price), Number(x.size)])
+    : [];
+  const asks = Array.isArray((exchange as any).top5_ask_levels)
+    ? (exchange as any).top5_ask_levels.map((x: any) => [Number(x.price), Number(x.size)])
+    : [];
+  if (!bids.length || !asks.length) {
+    res.status(503).json({ source: 'unavailable', symbol: `${symbol}USDT`, timestamp: Date.now(), bids: [], asks: [] });
+    return;
+  }
+  res.json({ source: 'binance-live-tape', symbol: `${symbol}USDT`, timestamp: snapshot?.timestamp ?? Date.now(), bids, asks });
+});
+
+app.get('/api/market/coinbase', async (req: Request, res: Response) => {
+  const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  await marketDataHub.refreshAuxiliary(symbol);
+  const snapshot = marketDataHub.getSnapshot(symbol);
+  if (!snapshot) {
+    res.status(503).json({ available: false, symbol, reason: 'Waiting for canonical market-data service.', timestamp: Date.now() });
+    return;
+  }
+  const raw = snapshot.coinbase as Record<string, any>;
+  const buy = Number(raw.buy_notional ?? 0);
+  const sell = Number(raw.sell_notional ?? 0);
+  const total = buy + sell;
+  res.json({
+    available: Boolean(raw.available),
+    symbol,
+    product: typeof raw.product === 'string' ? raw.product : undefined,
+    timestamp: snapshot.timestamp,
+    freshnessSec: Number.isFinite(Number(raw.trade_age)) ? Number(raw.trade_age) : undefined,
+    bestBid: Number.isFinite(Number(raw.bid)) ? Number(raw.bid) : undefined,
+    bestAsk: Number.isFinite(Number(raw.ask)) ? Number(raw.ask) : undefined,
+    spreadBps: Number.isFinite(Number(raw.spread_pct)) ? Number(raw.spread_pct) * 100 : undefined,
+    takerBuyUsd: buy,
+    takerSellUsd: sell,
+    tradeBuyPct: total > 0 ? (buy / total) * 100 : undefined,
+    top3BidUsd: Number.isFinite(Number(raw.top3_bid_depth_usd)) ? Number(raw.top3_bid_depth_usd) : undefined,
+    top3AskUsd: Number.isFinite(Number(raw.top3_ask_depth_usd)) ? Number(raw.top3_ask_depth_usd) : undefined,
+    top3Imbalance: Number.isFinite(Number(raw.top3_imbalance)) ? Number(raw.top3_imbalance) : undefined,
+    flowSupportsWall: raw.persistent_book_side === 'UP' ? 'BID_CONFIRMED'
+      : raw.persistent_book_side === 'DOWN' ? 'ASK_CONFIRMED' : 'UNCONFIRMED',
+    reason: typeof raw.reason === 'string' ? raw.reason : undefined,
+  });
+});
+
+app.get('/api/market/scan', (req: Request, res: Response) => {
+  const interval = String(req.query.interval ?? '5m') === '15m' ? '15m' : '5m';
+  const markets = marketDataHub.getAllSnapshots().map((snapshot) => {
+    const candles = snapshot.timeframes[interval].candles.filter((c) => c.closed !== false);
+    const last5 = candles.slice(-5);
+    const baseline = candles.slice(-20, -5);
+    if (last5.length < 5) {
+      return { symbol: snapshot.asset, source: 'unavailable', price: snapshot.price, netReturnPct: 0, volumeExpansion: 0, overlapRatio: 1, bullishCount: 0, bearishCount: 0, call: 'WAIT', score: 0, reason: 'Waiting for five completed candles.' };
+    }
+    const firstOpen = last5[0].open;
+    const lastClose = last5[last5.length - 1].close;
+    const netReturnPct = firstOpen > 0 ? ((lastClose - firstOpen) / firstOpen) * 100 : 0;
+    const bullishCount = last5.filter((c) => c.close > c.open).length;
+    const bearishCount = last5.filter((c) => c.close < c.open).length;
+    const avgVol = last5.reduce((sum, c) => sum + c.volume, 0) / 5;
+    const baseVol = baseline.length ? baseline.reduce((sum, c) => sum + c.volume, 0) / baseline.length : avgVol;
+    const volumeExpansion = baseVol > 0 ? avgVol / baseVol : 1;
+    let overlap = 0;
+    for (let i = 1; i < last5.length; i += 1) {
+      const high = Math.min(last5[i].high, last5[i - 1].high);
+      const low = Math.max(last5[i].low, last5[i - 1].low);
+      const range = Math.max(1e-9, Math.max(last5[i].high, last5[i - 1].high) - Math.min(last5[i].low, last5[i - 1].low));
+      if (high > low) overlap += (high - low) / range;
+    }
+    const overlapRatio = overlap / 4;
+    const clean = Math.max(bullishCount, bearishCount) >= 4 && overlapRatio < 0.62 && volumeExpansion >= 0.92 && Math.abs(netReturnPct) >= 0.14;
+    const call = clean && bullishCount >= 4 && netReturnPct > 0 ? 'BUY' : clean && bearishCount >= 4 && netReturnPct < 0 ? 'SELL' : 'WAIT';
+    const score = Math.min(99, Math.max(0, Math.round((call !== 'WAIT' ? 52 : 20) + Math.min(20, Math.abs(netReturnPct) * 18) + Math.min(12, Math.max(0, volumeExpansion - 0.8) * 14) + Math.max(0, (0.7 - overlapRatio) * 14) + (snapshot.asset === 'BTC' ? 8 : 0))));
+    return { symbol: snapshot.asset, source: snapshot.source, price: snapshot.price, netReturnPct, volumeExpansion, overlapRatio, bullishCount, bearishCount, call, score, reason: call === 'WAIT' ? 'No clean five-candle setup.' : `${Math.max(bullishCount, bearishCount)}/5 directional candles · ${volumeExpansion.toFixed(2)}x volume.` };
+  }).sort((a, b) => (b.call === 'WAIT' ? 0 : 1) - (a.call === 'WAIT' ? 0 : 1) || b.score - a.score);
+  res.json({ interval, timestamp: Date.now(), markets });
+});
+
+app.get('/api/market/discord-preview', (req: Request, res: Response) => {
+  const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const snapshot = marketDataHub.getSnapshot(symbol);
+  if (!snapshot) {
+    res.status(503).json({ error: 'Market snapshot not available yet.' });
+    return;
+  }
+  res.json({ embeds: snapshot.discordEmbeds, chartData: snapshot.timeframes });
+});
+
+marketWss.on('connection', (socket) => {
+  socket.send(JSON.stringify({ type: 'connection', connected: true, source: 'canonical-market-data', timestamp: Date.now() }));
+  socket.send(JSON.stringify({ type: 'market-ticker', source: 'binance', timestamp: Date.now(), prices: marketDataHub.getPrices() }));
+  for (const snapshot of marketDataHub.getAllSnapshots()) {
+    socket.send(JSON.stringify({ type: 'market-snapshot', timestamp: snapshot.timestamp, snapshot }));
+  }
+});
+
+httpServer.on('upgrade', (request, socket, head) => {
+  let pathname = '';
+  try { pathname = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`).pathname; } catch { socket.destroy(); return; }
+  if (pathname !== '/ws/market') { socket.destroy(); return; }
+  marketWss.handleUpgrade(request, socket, head, (client) => marketWss.emit('connection', client, request));
+});
+
+marketDataHub.on('snapshot', (snapshot) => {
+  const frame = JSON.stringify({ type: 'market-snapshot', timestamp: snapshot.timestamp, snapshot });
+  for (const client of marketWss.clients) if (client.readyState === WebSocket.OPEN) client.send(frame);
+});
+
+marketDataHub.on('ticker', (prices) => {
+  const frame = JSON.stringify({ type: 'market-ticker', source: 'binance', timestamp: Date.now(), prices });
+  for (const client of marketWss.clients) if (client.readyState === WebSocket.OPEN) client.send(frame);
+});
+
+async function publishMarketDiscordBoard() {
+  const webhook = process.env.DISCORD_MARKET_CHART_WEBHOOK_URL?.trim() || process.env.DISCORD_BTC_CHART_WEBHOOK_URL?.trim() || process.env.DISCORD_WEBHOOK_URL?.trim();
+  if (!webhook || marketDiscordPublishBusy || Date.now() - marketDiscordLastSentAt < 15_000) return;
+  const snapshots = marketDataHub.getAllSnapshots();
+  if (!snapshots.length) return;
+  marketDiscordPublishBusy = true;
+  marketDiscordLastSentAt = Date.now();
+  try {
+    const payload = { embeds: snapshots.slice(0, 10).map((item) => item.discordEmbeds[0]), allowed_mentions: { parse: [] } };
+    const url = webhook.replace(/\/$/, '');
+    const response = marketDiscordMessageId
+      ? await fetch(`${url}/messages/${marketDiscordMessageId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
+      : await fetch(`${url}?wait=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error(`Discord webhook HTTP ${response.status}`);
+    const result = await response.json().catch(() => ({})) as { id?: string };
+    if (result.id) marketDiscordMessageId = result.id;
+  } catch (error) {
+    console.error('[market-data] Discord chart board update failed:', error instanceof Error ? error.message : 'Unknown error');
+  } finally {
+    marketDiscordPublishBusy = false;
+  }
+}
+
+marketDataHub.on('snapshot', () => { void publishMarketDiscordBoard(); });
+
 const marketPriceCache = new Map<
   string,
   { freshUntil: number; staleUntil: number; payload: MarketPricesPayload }
@@ -207,7 +398,7 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
     url.searchParams.set('include_last_updated_at', 'true');
 
     const apiKey = process.env.COINGECKO_API_KEY?.trim();
-    const headers = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
+    const headers: Record<string, string> = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
     const data = (await fetchJsonWithTimeout(url.toString(), 6500, headers)) as CoinGeckoSimplePrice;
 
     const prices: MarketPricesPayload['prices'] = {};
@@ -478,34 +669,30 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
       return;
     }
 
-    try {
-      const coinId = COINGECKO_ID_MAP[symbol];
-      const url = new URL('https://api.coingecko.com/api/v3/simple/price');
-      url.searchParams.set('ids', coinId);
-      url.searchParams.set('vs_currencies', 'usd');
-      url.searchParams.set('include_24hr_change', 'true');
-      const apiKey = process.env.COINGECKO_API_KEY?.trim();
-      const data = await fetchJsonWithTimeout(
-        url.toString(),
-        2200,
-        apiKey ? { 'x-cg-demo-api-key': apiKey } : {}
-      ) as Record<string, { usd?: number; usd_24h_change?: number }>;
-      const market = data[coinId];
-      if (typeof market?.usd !== 'number' || !Number.isFinite(market.usd)) {
-        throw new Error('The price provider returned no valid price.');
-      }
-      const change = Number(market.usd_24h_change ?? 0);
-      const sign = change > 0 ? '+' : '';
-      res.status(200).json(discordReply(
-        `**Jarvis ${symbol} ${timeframe} market snapshot**\nSpot reference: ${market.usd.toLocaleString('en-US', { maximumFractionDigits: 8 })}\n24h change: ${sign}${change.toFixed(2)}%\nMode: paper-only. This is a price snapshot, not a BUY/SELL signal or trade execution.`
-      ));
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Market data unavailable.';
-      res.status(200).json(discordReply(`Jarvis could not verify a live ${symbol} price: ${reason} No signal was issued.`));
+    const snapshot = marketDataHub.getSnapshot(symbol);
+    if (!snapshot) {
+      res.status(200).json(discordReply(`No canonical ${symbol} market feed is available yet. No price or signal was invented.`));
+      return;
     }
+    const frame = snapshot.timeframes[timeframe as '5m' | '15m'];
+    const latest = frame.analysis.latest;
+    const support = frame.analysis.structure.supports[0]?.price;
+    const resistance = frame.analysis.structure.resistances[0]?.price;
+    const money = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value)
+      ? value.toLocaleString('en-US', { maximumFractionDigits: 6 })
+      : 'warming';
+    const content = [
+      `**Jarvis ${symbol} ${timeframe} canonical market chart**`,
+      `Spot reference: $${money(snapshot.price)} · Source: ${snapshot.source}`,
+      `RSI 14: ${money(latest.rsi)} · Connors RSI: ${money(latest.connorsRsi)}`,
+      `SMA 20: ${money(latest.sma20)} · EMA 20: ${money(latest.ema20)}`,
+      `Support: ${money(support)} · Resistance: ${money(resistance)}`,
+      `Feed updated: <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
+      'Paper-only market evidence. Not a BUY/SELL instruction or trade execution.',
+    ].join('\n');
+    res.status(200).json(discordReply(content));
     return;
   }
-
   res.status(200).json(discordReply('Unknown Jarvis command.'));
 });
 
@@ -1837,8 +2024,9 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Jarvis Enterprises 3.0 Express server running on port ${PORT}`);
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    marketDataHub.start(5_000);
+    console.log(`Jarvis Enterprises 3.0 Express + canonical market WebSocket server running on port ${PORT}`);
   });
 }
 
