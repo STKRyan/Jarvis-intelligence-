@@ -617,6 +617,58 @@ export default function App() {
     }
   }, []);
 
+  // One canonical WebSocket snapshot updates both chart timeframes and order-flow context.
+  useEffect(() => {
+    const snapshot = marketStream.snapshots[activeSymbol];
+    if (!snapshot) return;
+    const five = snapshot.timeframes['5m']?.candles ?? [];
+    const fifteen = snapshot.timeframes['15m']?.candles ?? [];
+    if (five.length >= 2) setCandles5m(five);
+    if (fifteen.length >= 2) setCandles15m(fifteen);
+    setChartSource('binance');
+    setPriceSource('binance');
+    setLastUpdated(snapshot.timestamp);
+
+    const exchange = snapshot.exchange as Record<string, any>;
+    const rawBids = Array.isArray(exchange.top5_bid_levels)
+      ? exchange.top5_bid_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+      : [];
+    const rawAsks = Array.isArray(exchange.top5_ask_levels)
+      ? exchange.top5_ask_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+      : [];
+    if (rawBids.length && rawAsks.length) {
+      const parsed = analyzeOrderBook(rawBids, rawAsks);
+      setBids(parsed.bids);
+      setAsks(parsed.asks);
+      setBookMetrics(parsed.metrics);
+      setAnomalies(detectAnomalies(activeSymbol, five, parsed.metrics, prices[activeSymbol]));
+    }
+
+    const cb = snapshot.coinbase as Record<string, any>;
+    const buy = Number(cb.buy_notional ?? 0);
+    const sell = Number(cb.sell_notional ?? 0);
+    const total = buy + sell;
+    setCoinbaseFlow({
+      available: Boolean(cb.available),
+      symbol: activeSymbol,
+      product: typeof cb.product === 'string' ? cb.product : undefined,
+      timestamp: snapshot.timestamp,
+      freshnessSec: Number.isFinite(Number(cb.trade_age)) ? Number(cb.trade_age) : undefined,
+      bestBid: Number.isFinite(Number(cb.bid)) ? Number(cb.bid) : undefined,
+      bestAsk: Number.isFinite(Number(cb.ask)) ? Number(cb.ask) : undefined,
+      spreadBps: Number.isFinite(Number(cb.spread_pct)) ? Number(cb.spread_pct) * 100 : undefined,
+      takerBuyUsd: buy,
+      takerSellUsd: sell,
+      tradeBuyPct: total > 0 ? (buy / total) * 100 : undefined,
+      top3BidUsd: Number.isFinite(Number(cb.top3_bid_depth_usd)) ? Number(cb.top3_bid_depth_usd) : undefined,
+      top3AskUsd: Number.isFinite(Number(cb.top3_ask_depth_usd)) ? Number(cb.top3_ask_depth_usd) : undefined,
+      top3Imbalance: Number.isFinite(Number(cb.top3_imbalance)) ? Number(cb.top3_imbalance) : undefined,
+      flowSupportsWall: cb.persistent_book_side === 'UP' ? 'BID_CONFIRMED'
+        : cb.persistent_book_side === 'DOWN' ? 'ASK_CONFIRMED' : 'UNCONFIRMED',
+      reason: typeof cb.reason === 'string' ? cb.reason : undefined,
+    });
+  }, [marketStream.snapshots, activeSymbol, prices]);
+
   const handleRefreshAll = useCallback(async () => {
     setRefreshing(true);
     try {
