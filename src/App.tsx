@@ -525,7 +525,7 @@ export default function App() {
         next5 = generateSimulatedCandles(symbol, '5m', 80);
         nextSource = 'simulated-replay';
       }
-      if (next15.length < 15) {
+      if (next15.length < 15 && !(btcSnapshotFresh && next15.length >= 5)) {
         next15 = generateSimulatedCandles(symbol, '15m', 80);
       }
       if (rawBids.length === 0) {
