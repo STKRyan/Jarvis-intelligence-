@@ -4,7 +4,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { discordInteractionResponse, isDiscordStatusCommand, verifyDiscordInteractionSignature } from './discord-signature.ts';
+import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -288,9 +288,88 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
   }
 });
 
+// ---------- Discord Slash Commands (locked to the Jarvis application) ----------
+
+const JARVIS_DISCORD_APPLICATION_ID = '1581413296446378006';
+const JARVIS_VOICE_CHANNEL_ID = '1575642619349041244';
+const JARVIS_ALERT_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE'] as const;
+const JARVIS_ALERT_INTERVALS = ['5m', '15m'] as const;
+
+const JARVIS_DISCORD_COMMANDS = [
+  { name: 'status', description: 'Check whether the Jarvis backend is responding.' },
+  { name: 'join', description: 'Connect Jarvis voice to its locked voice channel.' },
+  {
+    name: 'alert',
+    description: 'Get a live crypto market snapshot for a paper-trading timeframe.',
+    options: [
+      {
+        type: 3,
+        name: 'symbol',
+        description: 'Crypto asset to inspect.',
+        required: true,
+        choices: JARVIS_ALERT_SYMBOLS.map((symbol) => ({ name: symbol, value: symbol })),
+      },
+      {
+        type: 3,
+        name: 'timeframe',
+        description: 'Paper-market timeframe.',
+        required: true,
+        choices: JARVIS_ALERT_INTERVALS.map((timeframe) => ({ name: timeframe, value: timeframe })),
+      },
+    ],
+  },
+];
+
+function discordReply(content: string, ephemeral = true) {
+  return { type: 4, data: { content, ...(ephemeral ? { flags: 64 } : {}) } };
+}
+
+function getDiscordOption(options: unknown, name: string): string | undefined {
+  if (!Array.isArray(options)) return undefined;
+  const option = options.find((item) => item && typeof item === 'object' && (item as { name?: unknown }).name === name) as { value?: unknown } | undefined;
+  return typeof option?.value === 'string' ? option.value : undefined;
+}
+
+async function registerJarvisDiscordCommands(): Promise<void> {
+  const configuredApplicationId = process.env.DISCORD_APPLICATION_ID?.trim();
+  const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
+
+  if (configuredApplicationId !== JARVIS_DISCORD_APPLICATION_ID) {
+    console.error('[discord] Command registration skipped: DISCORD_APPLICATION_ID must match the approved Jarvis bot application.');
+    return;
+  }
+  if (!botToken) {
+    console.error('[discord] Command registration skipped: DISCORD_BOT_TOKEN is missing.');
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      `https://discord.com/api/v10/applications/${JARVIS_DISCORD_APPLICATION_ID}/commands`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bot ${botToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(JARVIS_DISCORD_COMMANDS),
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
+
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error(`Discord API HTTP ${response.status}: ${detail}`);
+    }
+    console.info('[discord] Global slash commands registered for Jarvis application 1581413296446378006.');
+  } catch (error) {
+    console.error('[discord] Global slash-command registration failed:', error);
+  }
+}
+
 // ---------- Discord Interactions Endpoint (Ed25519 verified) ----------
 
-app.post('/api/interactions', (req: Request, res: Response) => {
+app.post('/api/interactions', async (req: Request, res: Response) => {
   const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
   const validSignature = verifyDiscordInteractionSignature({
     signature: req.header('X-Signature-Ed25519'),
@@ -304,37 +383,92 @@ app.post('/api/interactions', (req: Request, res: Response) => {
     return;
   }
 
-  // Route only interactions addressed to this Discord application.
-  // Reject missing configuration and mismatched application IDs before
-  // executing any command-specific logic.
+  // This backend accepts only the one explicitly approved Jarvis application.
   const configuredApplicationId = process.env.DISCORD_APPLICATION_ID?.trim();
-  if (!configuredApplicationId) {
-    console.error('DISCORD_APPLICATION_ID is not configured; rejecting Discord interaction.');
-    res.status(503).json({ error: 'Discord application routing is not configured.' });
-    return;
-  }
-
   const incomingApplicationId = req.body?.application_id;
   if (
-    typeof incomingApplicationId !== 'string' ||
-    incomingApplicationId !== configuredApplicationId
+    configuredApplicationId !== JARVIS_DISCORD_APPLICATION_ID ||
+    incomingApplicationId !== JARVIS_DISCORD_APPLICATION_ID
   ) {
-    console.warn('Rejected Discord interaction for a different or missing application ID.');
-    res.status(403).json({ error: 'Interaction is not addressed to this application.' });
+    console.warn('[discord] Rejected interaction for a different or missing application ID.');
+    res.status(403).json({ error: 'This interaction is not addressed to the approved Jarvis bot.' });
     return;
   }
 
-  // Discord application command: /status
-  if (isDiscordStatusCommand(req.body)) {
-    return res.status(200).json({
-      type: 4,
-      data: {
-        content: 'Jarvis Enterprises backend is online and responding.',
-      },
-    });
+  // Discord PING verification.
+  if (req.body?.type === 1) {
+    res.status(200).json({ type: 1 });
+    return;
   }
 
-  return res.status(200).json(discordInteractionResponse(req.body));
+  if (req.body?.type !== 2 || typeof req.body?.data?.name !== 'string') {
+    res.status(200).json(discordReply('Unsupported Jarvis interaction.'));
+    return;
+  }
+
+  const commandName = req.body.data.name as string;
+
+  if (commandName === 'status') {
+    res.status(200).json(discordReply('Jarvis Enterprises backend is online and responding.'));
+    return;
+  }
+
+  if (commandName === 'join') {
+    // The Python voice service is a separate process. Do not claim a connection
+    // until its documented authenticated HTTP endpoint is configured.
+    if (!process.env.VOICE_SERVICE_URL || !process.env.VOICE_SERVICE_TOKEN) {
+      res.status(200).json(discordReply(
+        `Jarvis /join is registered for voice channel ${JARVIS_VOICE_CHANNEL_ID}, but the voice bridge is not configured yet. Add VOICE_SERVICE_URL and VOICE_SERVICE_TOKEN after confirming the Python service's join endpoint. No connection has been claimed.`
+      ));
+      return;
+    }
+
+    res.status(200).json(discordReply(
+      'The voice bridge credentials are present, but its exact join endpoint contract has not yet been verified. Jarvis has not attempted to connect.'
+    ));
+    return;
+  }
+
+  if (commandName === 'alert') {
+    const symbol = getDiscordOption(req.body.data.options, 'symbol');
+    const timeframe = getDiscordOption(req.body.data.options, 'timeframe');
+    if (
+      !symbol || !(JARVIS_ALERT_SYMBOLS as readonly string[]).includes(symbol) ||
+      !timeframe || !(JARVIS_ALERT_INTERVALS as readonly string[]).includes(timeframe)
+    ) {
+      res.status(200).json(discordReply('Choose a supported asset and either 5m or 15m.'));
+      return;
+    }
+
+    try {
+      const coinId = COINGECKO_ID_MAP[symbol];
+      const url = new URL('https://api.coingecko.com/api/v3/simple/price');
+      url.searchParams.set('ids', coinId);
+      url.searchParams.set('vs_currencies', 'usd');
+      url.searchParams.set('include_24hr_change', 'true');
+      const apiKey = process.env.COINGECKO_API_KEY?.trim();
+      const data = await fetchJsonWithTimeout(
+        url.toString(),
+        2200,
+        apiKey ? { 'x-cg-demo-api-key': apiKey } : {}
+      ) as Record<string, { usd?: number; usd_24h_change?: number }>;
+      const market = data[coinId];
+      if (typeof market?.usd !== 'number' || !Number.isFinite(market.usd)) {
+        throw new Error('The price provider returned no valid price.');
+      }
+      const change = Number(market.usd_24h_change ?? 0);
+      const sign = change > 0 ? '+' : '';
+      res.status(200).json(discordReply(
+        `**Jarvis ${symbol} ${timeframe} market snapshot**\nSpot reference: ${market.usd.toLocaleString('en-US', { maximumFractionDigits: 8 })}\n24h change: ${sign}${change.toFixed(2)}%\nMode: paper-only. This is a price snapshot, not a BUY/SELL signal or trade execution.`
+      ));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Market data unavailable.';
+      res.status(200).json(discordReply(`Jarvis could not verify a live ${symbol} price: ${reason} No signal was issued.`));
+    }
+    return;
+  }
+
+  res.status(200).json(discordReply('Unknown Jarvis command.'));
 });
 
 app.get('/api/market/klines', async (req: Request, res: Response) => {
@@ -1645,6 +1779,9 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
 // ---------- Vite Dev Middleware / Production Static Hosting ----------
 
 async function startServer() {
+  // Registration is idempotent: a single global bulk overwrite per process start.
+  void registerJarvisDiscordCommands();
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
