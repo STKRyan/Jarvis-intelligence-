@@ -2090,6 +2090,7 @@ export default function App() {
                   <div className="overflow-hidden rounded-lg border border-white/[0.07]">
                     <CandlestickChart
                       candles={activeCandles}
+                      analysis={activeServerAnalysis}
                       fiveCandle={activeKings}
                       symbol={activeSymbol}
                       interval={timeframe}
