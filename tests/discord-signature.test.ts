@@ -48,3 +48,10 @@ test('rejects stale timestamps', () => {
 test('preserves Discord PING response', () => {
   assert.deepEqual(discordInteractionResponse({ type: 1 }), { type: 1 });
 });
+
+test('responds to the Discord /status application command', () => {
+  assert.deepEqual(discordInteractionResponse({ type: 2, data: { name: 'status' } }), {
+    type: 4,
+    data: { content: 'Jarvis Enterprises Command Received.' },
+  });
+});
