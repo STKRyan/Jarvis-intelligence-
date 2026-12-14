@@ -271,7 +271,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.lineTo(hx, volBaseY);
       ctx.stroke();
     }
-  }, [candles, fiveCandle, size, hoverIdx, interval]);
+  }, [candles, fiveCandle, analysis, size, hoverIdx, interval]);
 
   const visible = candles.slice(-55);
   const activeCandle = hoverIdx !== null && visible[hoverIdx] ? visible[hoverIdx] : visible[visible.length - 1];
