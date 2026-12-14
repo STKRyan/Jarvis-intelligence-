@@ -47,37 +47,50 @@
 
 /* Futuristic Obsidian + Crimson Neon Glass Surfaces */
 .obsidian-panel {
-  background: linear-gradient(180deg, rgba(20, 20, 28, 0.94) 0%, rgba(10, 10, 14, 0.97) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px -20px rgba(0, 0, 0, 0.92);
+  /* Keep event artwork visible beneath every terminal surface. */
+  background: linear-gradient(145deg, rgba(20, 20, 28, 0.14) 0%, rgba(10, 10, 14, 0.09) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px -20px rgba(0, 0, 0, 0.56);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
+  backdrop-filter: blur(12px) saturate(155%);
 }
 
 .neon-crimson-panel {
-  background: linear-gradient(160deg, rgba(44, 11, 20, 0.62) 0%, rgba(10, 10, 14, 0.98) 60%);
+  background: linear-gradient(160deg, rgba(44, 11, 20, 0.16) 0%, rgba(10, 10, 14, 0.10) 60%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(255, 42, 77, 0.42);
   box-shadow: inset 0 1px 0 rgba(255, 92, 119, 0.24), 0 0 38px -18px rgba(255, 42, 77, 0.48);
 }
 
 .obsidian-spotlight-buy {
-  background: linear-gradient(160deg, rgba(6, 46, 32, 0.66) 0%, rgba(9, 10, 14, 0.98) 58%);
+  background: linear-gradient(160deg, rgba(6, 46, 32, 0.16) 0%, rgba(9, 10, 14, 0.10) 58%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(0, 240, 144, 0.48);
   box-shadow: inset 0 1px 0 rgba(0, 240, 144, 0.28), 0 0 46px -18px rgba(0, 240, 144, 0.48);
 }
 
 .obsidian-spotlight-sell {
-  background: linear-gradient(160deg, rgba(58, 10, 22, 0.72) 0%, rgba(9, 10, 14, 0.98) 58%);
+  background: linear-gradient(160deg, rgba(58, 10, 22, 0.16) 0%, rgba(9, 10, 14, 0.10) 58%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(255, 42, 77, 0.52);
   box-shadow: inset 0 1px 0 rgba(255, 92, 119, 0.28), 0 0 46px -18px rgba(255, 42, 77, 0.52);
 }
 
 .obsidian-spotlight-snipe {
-  background: linear-gradient(160deg, rgba(8, 38, 54, 0.68) 0%, rgba(9, 10, 14, 0.98) 60%);
+  background: linear-gradient(160deg, rgba(8, 38, 54, 0.16) 0%, rgba(9, 10, 14, 0.10) 60%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(0, 212, 255, 0.55);
   box-shadow: inset 0 1px 0 rgba(0, 212, 255, 0.3), 0 0 50px -18px rgba(0, 212, 255, 0.52);
 }
 
 .obsidian-spotlight-flip {
-  background: linear-gradient(160deg, rgba(68, 22, 8, 0.78) 0%, rgba(12, 10, 14, 0.98) 62%);
+  background: linear-gradient(160deg, rgba(68, 22, 8, 0.17) 0%, rgba(12, 10, 14, 0.11) 62%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
   border: 1px solid rgba(255, 106, 0, 0.65);
   box-shadow: inset 0 1px 0 rgba(255, 148, 77, 0.32), 0 0 52px -16px rgba(255, 106, 0, 0.55);
 }
@@ -142,5 +155,29 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Event-art layers sit behind content; glass panels must not paint over them. */
+.terminal-event-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.terminal-glass-content {
+  position: relative;
+  z-index: 1;
+  background: rgba(5, 7, 12, 0.12);
+  -webkit-backdrop-filter: blur(8px) saturate(145%);
+  backdrop-filter: blur(8px) saturate(145%);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .obsidian-panel, .neon-crimson-panel, .obsidian-spotlight-buy,
+  .obsidian-spotlight-sell, .obsidian-spotlight-snipe, .obsidian-spotlight-flip {
+    background-color: rgba(8, 8, 12, 0.68);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
   }
 }

@@ -198,7 +198,7 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
     url.searchParams.set('include_last_updated_at', 'true');
 
     const apiKey = process.env.COINGECKO_API_KEY?.trim();
-    const headers = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
+    const headers: Record<string, string> = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
     const data = (await fetchJsonWithTimeout(url.toString(), 6500, headers)) as CoinGeckoSimplePrice;
 
     const prices: MarketPricesPayload['prices'] = {};
@@ -278,6 +278,20 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
       prices: {},
     });
   }
+});
+
+app.post('/api/interactions', (req: Request, res: Response) => {
+  // Discord ping validation
+  if (req.body?.type === 1) {
+    return res.status(200).json({ type: 1 });
+  }
+  // Handle command execution
+  return res.status(200).json({
+    type: 4,
+    data: {
+      content: 'Jarvis Enterprises Command Received.',
+    },
+  });
 });
 
 app.get('/api/market/klines', async (req: Request, res: Response) => {

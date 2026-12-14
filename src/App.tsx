@@ -7,6 +7,7 @@ import {
   Bot,
   Brain,
   CandlestickChart as ChartIcon,
+  CalendarClock,
   Code2,
   Crown,
   FileSearch,
@@ -88,6 +89,7 @@ import {
   VoicePlaybackStatus,
 } from './lib/voice';
 import { CandlestickChart } from './components/CandlestickChart';
+import { JarvisTerminal } from './components/JarvisTerminal';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { VaultLockScreen, VaultSettingsModal } from './components/VaultLockScreen';
 import { PortfolioView } from './components/PortfolioView';
@@ -107,6 +109,8 @@ import { PredictionMarketsView } from './components/PredictionMarketsView';
 import { LiveTraderArena } from './components/LiveTraderArena';
 import { ShowcaseWebsite } from './components/ShowcaseWebsite';
 import { KnowledgeBibleView } from './components/KnowledgeBibleView';
+import { DynamicScheduleView } from './components/DynamicScheduleView';
+import { CentralIntelligenceView } from './components/CentralIntelligenceView';
 import {
   BibleLesson,
   createLessonFromTrade,
@@ -122,6 +126,8 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'core', label: 'Central AI Core', icon: Brain },
+  { id: 'schedule', label: 'Dynamic Schedule', icon: CalendarClock },
   { id: 'arena', label: 'Live Trader Arena', icon: Gamepad2 },
   { id: 'live5m', label: '5-Min Markets', icon: Timer },
   { id: 'live15m', label: '15-Min Markets', icon: Timer },
@@ -150,6 +156,25 @@ interface ToastItem {
   id: string;
   text: string;
   severity: 'info' | 'warning' | 'critical' | 'success';
+  artwork?: string;
+}
+
+const ALERT_GIFS = {
+  liquiditySweep: new URL('./assets/images/liquidity-sweep.gif', import.meta.url).href,
+  snipe: new URL('./assets/images/snipe.gif', import.meta.url).href,
+  scalp: new URL('./assets/images/scalp.gif', import.meta.url).href,
+  rugPull: new URL('./assets/images/rug-pull.gif', import.meta.url).href,
+  whale: new URL('./assets/images/whale-detected.gif', import.meta.url).href,
+};
+
+function alertArtworkFor(text: string): string | undefined {
+  const value = text.toUpperCase();
+  if (value.includes('RUG PULL') || value.includes('RUG_RISK') || value.includes('RUG RISK')) return ALERT_GIFS.rugPull;
+  if (value.includes('LIQUIDITY SWEEP') || value.includes('SWEEP_HIGH') || value.includes('SWEEP_LOW') || value.includes('BUY SWEEP') || value.includes('SELL SWEEP')) return ALERT_GIFS.liquiditySweep;
+  if (value.includes('WHALE')) return ALERT_GIFS.whale;
+  if (value.includes('SNIPE')) return ALERT_GIFS.snipe;
+  if (value.includes('SCALP')) return ALERT_GIFS.scalp;
+  return undefined;
 }
 
 export default function App() {
@@ -176,6 +201,9 @@ export default function App() {
   const [bids, setBids] = useState<OrderBookLevel[]>([]);
   const [asks, setAsks] = useState<OrderBookLevel[]>([]);
   const [bookMetrics, setBookMetrics] = useState<OrderBookMetrics | null>(null);
+  const [bookIsLive, setBookIsLive] = useState(false);
+  const [feed5mLive, setFeed5mLive] = useState(false);
+  const [feed15mLive, setFeed15mLive] = useState(false);
   const [coinbaseFlow, setCoinbaseFlow] = useState<CoinbaseFlowSnapshot | null>(null);
   const [bibleLessons, setBibleLessons] = useState<BibleLesson[]>(() => loadBibleLessons());
   const [priceSource, setPriceSource] = useState<FeedSource>('loading');
@@ -346,7 +374,7 @@ export default function App() {
   const pushToast = useCallback(
     (text: string, severity: ToastItem['severity'] = 'info') => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [{ id, text, severity }, ...prev].slice(0, 3));
+      setToasts((prev) => [{ id, text, severity, artwork: alertArtworkFor(text) }, ...prev].slice(0, 3));
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 6500);
@@ -408,6 +436,13 @@ export default function App() {
     [voiceEnabled, neuralVoice, strictNeuralOnly, voiceName, voiceTone, calloutPrefs, pushToast]
   );
 
+  const notifySchedule = useCallback(
+    (message: string, severity: 'info' | 'warning' | 'critical' | 'success') => {
+      pushToast(message, severity);
+    },
+    [pushToast]
+  );
+
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
   const fetchPrices = useCallback(async () => {
     const syms = TRACKED_MARKETS.map((m) => m.symbol).join(',');
@@ -445,6 +480,8 @@ export default function App() {
       let next5: Candle[] = [];
       let next15: Candle[] = [];
       let nextSource: FeedSource = 'simulated-replay';
+      let next5Live = false;
+      let next15Live = false;
       let rawBids: Array<[number, number]> = [];
       let rawAsks: Array<[number, number]> = [];
 
@@ -459,12 +496,14 @@ export default function App() {
           if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
             next5 = k5.candles;
             nextSource = k5.source;
+            next5Live = k5.source === 'binance' || k5.source === 'binance-us' || k5.source === 'kraken';
           }
         }
         if (k15Res.ok) {
-          const k15 = (await k15Res.json()) as { candles?: Candle[] };
+          const k15 = (await k15Res.json()) as { source?: FeedSource | 'unavailable'; candles?: Candle[] };
           if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
             next15 = k15.candles;
+            next15Live = k15.source === 'binance' || k15.source === 'binance-us' || k15.source === 'kraken';
           }
         }
         if (dRes.ok) {
@@ -488,6 +527,7 @@ export default function App() {
       if (next15.length < 15) {
         next15 = generateSimulatedCandles(symbol, '15m', 80);
       }
+      const liveBookReceived = rawBids.length > 0 && rawAsks.length > 0;
       if (rawBids.length === 0) {
         const mid = next5[next5.length - 1]?.close ?? 100;
         const simBook = generateSimulatedBook(mid);
@@ -502,6 +542,9 @@ export default function App() {
       setBids(parsedBook.bids);
       setAsks(parsedBook.asks);
       setBookMetrics(parsedBook.metrics);
+      setBookIsLive(liveBookReceived);
+      setFeed5mLive(next5Live);
+      setFeed15mLive(next15Live);
       setLastUpdated(Date.now());
 
       const detected = detectAnomalies(symbol, next5, parsedBook.metrics, prices[symbol]);
@@ -1486,41 +1529,29 @@ export default function App() {
                 <p className="text-sm font-bold text-white">{formatCountdown(timer15m.secondsLeft)}</p>
               </button>
             </div>
-            <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
+            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+              {([
+                { title: '01 / LIVE TERMINAL', ids: ['overview','terminal','live5m','live15m','kings5c','schedule','arena','council','bible','bot'] },
+                { title: '02 / CENTRAL INTELLIGENCE', ids: ['core'] },
+                { title: '03 / ACCOUNT & SYSTEM', ids: ['portfolio','alerts','review','architect','chat'] },
+              ] as const).map((group) => (
+                <section key={group.title} className="space-y-1">
+                  <h3 className="px-3 pb-1 text-[9px] font-bold tracking-[.2em] text-slate-600">{group.title}</h3>
+                  {NAV_ITEMS.filter((item) => (group.ids as readonly string[]).includes(item.id)).map((item) => {
+                    const Icon = item.icon;
+                    return <button key={item.id} type="button" onClick={() => {
                       setActiveTab(item.id);
                       if (item.id === 'live5m') setTimeframe('5m');
                       if (item.id === 'live15m') setTimeframe('15m');
                       setMobileNavOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
-                      activeTab === item.id
-                        ? 'bg-[#FF2A4D]/[0.16] text-[#FF5C77]'
-                        : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  setShowWebsite(true);
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#FF5C77] hover:bg-white/[0.05]"
-              >
-                <Globe className="h-4 w-4" />
-                <span>Public Website</span>
-              </button>
+                    }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                      activeTab === item.id ? 'bg-[#FF2A4D]/[0.16] text-[#FF5C77] shadow-[inset_0_0_0_1px_rgba(255,42,77,.25)]' : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                    }`}>
+                      <Icon className="h-4 w-4" /><span>{item.label}</span>
+                    </button>;
+                  })}
+                </section>
+              ))}
             </nav>
           </aside>
         </div>
@@ -1577,6 +1608,27 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 space-y-6">
+          <DynamicScheduleView
+            visible={activeTab === 'schedule'}
+            symbol={activeSymbol}
+            candles5m={candles5m}
+            candles15m={candles15m}
+            tech5m={tech5m}
+            tech15m={tech15m}
+            kings5m={kings5m}
+            kings15m={kings15m}
+            bookMetrics={bookMetrics}
+            bookIsLive={bookIsLive}
+            feed5mLive={feed5mLive}
+            feed15mLive={feed15mLive}
+            trades5m={trades5m}
+            trades15m={trades15m}
+            nowMs={nowMs}
+            onNotify={notifySchedule}
+          />
+          {/* ---------------- CENTRAL AI CORE ---------------- */}
+          {activeTab === 'core' && <CentralIntelligenceView connected={marketStream.connected} lastMessageAt={marketStream.lastMessageAt} prices={prices} brains={consensus.brains} confidencePct={consensus.confidencePct} vetoCount={consensus.vetoCount} anomalies={anomalies} trades={[...trades5m, ...trades15m]} knowledgeCount={historicalVotesCount + bibleLessons.length} />}
+
           {/* ---------------- LIVE TRADER ARENA (Video-Game Style) ---------------- */}
           {activeTab === 'arena' && (
             <LiveTraderArena
@@ -2033,15 +2085,21 @@ export default function App() {
 
               <div className="grid gap-5 lg:grid-cols-12 items-stretch">
                 <div className="lg:col-span-8 flex flex-col gap-5">
-                  <div className="overflow-hidden rounded-lg border border-white/[0.07]">
-                    <CandlestickChart
-                      candles={activeCandles}
-                      fiveCandle={activeKings}
-                      symbol={activeSymbol}
-                      interval={timeframe}
-                      height={430}
-                    />
-                  </div>
+                  <JarvisTerminal
+                    candles={activeCandles}
+                    fiveCandle={activeKings}
+                    symbol={activeSymbol}
+                    interval={timeframe}
+                    feedSource={chartSource}
+                    feedConnected={timeframe === '15m' ? feed15mLive : feed5mLive}
+                    activeLegs={activeTrades.filter((trade) => trade.status === 'OPEN' && trade.symbol === activeSymbol).length}
+                    rsi={activeTech.rsi14}
+                    atrPct={activeTech.atrPct}
+                    structure={activeTech.structure}
+                    regime={activeTech.regime}
+                    activeEvent={anomalies.find((a) => a.symbol === activeSymbol && (a.severity === 'critical' || a.type === 'RUG_RISK' || a.type === 'SWEEP_HIGH' || a.type === 'SWEEP_LOW')) ?? null}
+                    activeSetup={activeKings.setupType}
+                  />
                 </div>
                 <div className="lg:col-span-4 min-h-[430px]">
                   <OrderBookPanel bids={bids} asks={asks} metrics={bookMetrics} />
@@ -2407,7 +2465,17 @@ export default function App() {
                   : 'border-white/[0.12] bg-[#141921]/95 text-slate-200'
               }`}
             >
-              {t.text}
+              <div className="flex items-center gap-3">
+                {t.artwork && (
+                  <img
+                    src={t.artwork}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-14 w-20 shrink-0 rounded-md border border-white/10 object-cover"
+                  />
+                )}
+                <span>{t.text}</span>
+              </div>
             </div>
           ))}
         </div>

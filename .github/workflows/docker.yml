@@ -1,0 +1,33 @@
+name: TypeScript and Docker CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, feature/dynamic-schedule-notifications]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable pinned Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+
+      - name: Install dependencies
+        run: yarn install --non-interactive
+
+      - name: Type-check and build frontend
+        run: yarn build
+
+      - name: Build production Docker image
+        run: docker build --tag jarvis-enterprises:ci .
