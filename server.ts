@@ -2026,7 +2026,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    marketDataHub.start();
+    marketDataHub.start(5_000);
     console.log(`Jarvis Enterprises 3.0 Express + canonical market WebSocket server running on port ${PORT}`);
   });
 }
