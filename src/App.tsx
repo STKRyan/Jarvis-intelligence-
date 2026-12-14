@@ -448,7 +448,7 @@ export default function App() {
       };
       if (res.ok && data.prices && Object.keys(data.prices).length > 0) {
         setPrices((current) => ({ ...current, ...data.prices }));
-        setPriceSource(data.source);
+        setPriceSource(btcIsFresh ? 'binance' : data.source);
         setSecondarySource(data.secondarySource ?? null);
         setLastUpdated(Date.now());
         return data.prices;
