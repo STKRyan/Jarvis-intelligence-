@@ -1,16 +1,22 @@
 import { EventEmitter } from 'node:events';
 import { analyzeOhlcv, toChartDatasets, type OhlcvCandle } from './market-analysis.ts';
 
-const ASSETS = new Set(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE']);
+const ASSETS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE'];
+const ASSET_SET = new Set(ASSETS);
+const COINBASE_PRODUCTS: Record<string, string> = {
+  BTC: 'BTC-USD', ETH: 'ETH-USD', SOL: 'SOL-USD', XRP: 'XRP-USD', DOGE: 'DOGE-USD', BNB: 'BNB-USD',
+};
+const BINANCE_BASES = [
+  'https://api.binance.com',
+  'https://api1.binance.com',
+  'https://data-api.binance.vision',
+];
 type Timeframe = '5m' | '15m';
-type FeedTimeframe = { candles: OhlcvCandle[] };
 type MarketDataInput = {
-  event_type?: string;
-  schema_version?: number;
   asset: string;
   timestamp?: number;
   source?: string;
-  timeframes: Record<Timeframe, FeedTimeframe>;
+  timeframes: Record<Timeframe, { candles: OhlcvCandle[] }>;
   exchange?: Record<string, unknown>;
   coinbase?: Record<string, unknown>;
 };
@@ -24,6 +30,28 @@ export type EnrichedMarketSnapshot = {
   timeframes: Record<Timeframe, { candles: OhlcvCandle[]; analysis: ReturnType<typeof analyzeOhlcv>; chartDatasets: unknown[] }>;
   discordEmbeds: Array<Record<string, unknown>>;
 };
+
+async function fetchJson(url: string, timeoutMs = 5_000): Promise<any> {
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'Jarvis-Canonical-Market-Data/1.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status} from ${new URL(url).hostname}`);
+  return response.json();
+}
+
+async function fetchBinance(path: string, params: Record<string, string>): Promise<any> {
+  const query = new URLSearchParams(params).toString();
+  let lastError: unknown;
+  for (const base of BINANCE_BASES) {
+    try {
+      return await fetchJson(`${base}${path}?${query}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('All Binance market-data endpoints failed');
+}
 
 function normalizeCandles(raw: unknown): OhlcvCandle[] {
   if (!Array.isArray(raw)) return [];
@@ -43,14 +71,24 @@ function normalizeCandles(raw: unknown): OhlcvCandle[] {
   ).sort((a, b) => a.time - b.time);
 }
 
+function mapBinanceKlines(rows: any[]): OhlcvCandle[] {
+  const now = Date.now();
+  return normalizeCandles(rows.map((row) => ({
+    time: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+    low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]),
+    closeTime: Number(row[6]), closed: Number(row[6]) < now,
+  })));
+}
+
 function makeDiscordEmbed(snapshot: Omit<EnrichedMarketSnapshot, 'discordEmbeds'>) {
   const five = snapshot.timeframes['5m'].analysis.latest;
   const fifteen = snapshot.timeframes['15m'].analysis.latest;
   const money = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 6 });
   const field = (name: string, value: string, inline = true) => ({ name, value: value.slice(0, 1024), inline });
+  const change = Number((snapshot.exchange as any).change24h ?? 0);
   return {
     title: `JARVIS MARKET CHART · ${snapshot.asset}`,
-    description: `Spot ${money(snapshot.price)} · 24h ${Number((snapshot.exchange as any).change24h ?? 0) >= 0 ? '+' : ''}${Number((snapshot.exchange as any).change24h ?? 0).toFixed(2)}% · Source: ${snapshot.source} · Updated <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
+    description: `Spot $${money(snapshot.price)} · 24h ${change >= 0 ? '+' : ''}${change.toFixed(2)}% · Source: ${snapshot.source} · Updated <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
     color: 0x38bdf8,
     fields: [
       field('5m RSI / Connors', `${five.rsi?.toFixed(1) ?? 'warming'} / ${five.connorsRsi?.toFixed(1) ?? 'warming'}`),
@@ -66,12 +104,169 @@ function makeDiscordEmbed(snapshot: Omit<EnrichedMarketSnapshot, 'discordEmbeds'
   };
 }
 
+function coinbaseUnavailable(asset: string, reason: string) {
+  return {
+    available: false, fresh: false, asset, product: COINBASE_PRODUCTS[asset] ?? null,
+    trade_count: 0, buy_notional: 0, sell_notional: 0, net_flow_pct: null,
+    bid: null, ask: null, spread_pct: null, imbalance: null, depth_usd: null,
+    top3_bid_depth_usd: null, top3_ask_depth_usd: null, top3_imbalance: null,
+    book_age: null, trade_age: null, last_price: null, persistent_book_side: null, reason,
+  };
+}
+
 export class MarketDataHub extends EventEmitter {
   private snapshots = new Map<string, EnrichedMarketSnapshot>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private refreshBusy = false;
+  private auxiliaryLast = new Map<string, number>();
+  private auxiliaryInflight = new Map<string, Promise<EnrichedMarketSnapshot | null>>();
+
+  start(intervalMs = 10_000) {
+    if (this.timer) return;
+    void this.refreshAll();
+    this.timer = setInterval(() => { void this.refreshAll(); }, intervalMs);
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async refreshAll() {
+    if (this.refreshBusy) return;
+    this.refreshBusy = true;
+    try {
+      const symbols = ASSETS.map((asset) => `${asset}USDT`);
+      const tickerRows = await fetchBinance('/api/v3/ticker/24hr', { symbols: JSON.stringify(symbols) }).catch(() => []);
+      const tickerMap = new Map<string, any>((Array.isArray(tickerRows) ? tickerRows : []).map((row: any) => [String(row.symbol), row]));
+      const results = await Promise.all(ASSETS.map(async (asset) => {
+        try {
+          const pair = `${asset}USDT`;
+          const [raw5, raw15] = await Promise.all([
+            fetchBinance('/api/v3/klines', { symbol: pair, interval: '5m', limit: '140' }),
+            fetchBinance('/api/v3/klines', { symbol: pair, interval: '15m', limit: '140' }),
+          ]);
+          const five = mapBinanceKlines(raw5);
+          const fifteen = mapBinanceKlines(raw15);
+          if (five.length < 2 || fifteen.length < 2) return null;
+          const ticker = tickerMap.get(pair);
+          const latest = fifteen[fifteen.length - 1];
+          const fallbackStart = fifteen.length >= 97 ? fifteen[fifteen.length - 97].open : fifteen[0].open;
+          const fallbackChange = fallbackStart > 0 ? ((latest.close / fallbackStart) - 1) * 100 : 0;
+          const fallbackVolume = fifteen.slice(-96).reduce((sum, candle) => sum + candle.volume * candle.close, 0);
+          const exchange = {
+            last_price: Number(ticker?.lastPrice) || latest.close,
+            change24h: Number.isFinite(Number(ticker?.priceChangePercent)) ? Number(ticker.priceChangePercent) : fallbackChange,
+            volume24h: Number.isFinite(Number(ticker?.quoteVolume)) ? Number(ticker.quoteVolume) : fallbackVolume,
+            top5_bid_levels: [], top5_ask_levels: [], source: 'binance-rest',
+          };
+          const previous = this.snapshots.get(asset);
+          return this.ingest({
+            asset, timestamp: Date.now(), source: 'binance-canonical-market-data',
+            timeframes: { '5m': { candles: five }, '15m': { candles: fifteen } },
+            exchange, coinbase: previous?.coinbase ?? coinbaseUnavailable(asset, 'Waiting for active-symbol Coinbase refresh.'),
+          });
+        } catch (error) {
+          console.warn(`[market-data] ${asset} refresh failed:`, error instanceof Error ? error.message : 'unknown error');
+          return null;
+        }
+      }));
+      if (results.every((item) => item === null) && this.snapshots.size === 0) {
+        console.warn('[market-data] Waiting for Binance public market-data endpoints.');
+      }
+    } finally {
+      this.refreshBusy = false;
+    }
+  }
+
+  async refreshAuxiliary(assetValue: string): Promise<EnrichedMarketSnapshot | null> {
+    const asset = String(assetValue).toUpperCase();
+    const current = this.snapshots.get(asset);
+    if (!current || !ASSET_SET.has(asset)) return current ?? null;
+    const now = Date.now();
+    if (now - (this.auxiliaryLast.get(asset) ?? 0) < 4_000) return current;
+    const inflight = this.auxiliaryInflight.get(asset);
+    if (inflight) return inflight;
+    const task = (async () => {
+      const pair = `${asset}USDT`;
+      const [depthResult, coinbaseResult] = await Promise.allSettled([
+        fetchBinance('/api/v3/depth', { symbol: pair, limit: '5' }),
+        this.fetchCoinbaseFlow(asset),
+      ]);
+      const exchange = { ...current.exchange };
+      if (depthResult.status === 'fulfilled') {
+        const depth = depthResult.value;
+        const bids = (depth.bids ?? []).slice(0, 5).map((row: any) => ({ price: Number(row[0]), size: Number(row[1]), notional: Number(row[0]) * Number(row[1]) }));
+        const asks = (depth.asks ?? []).slice(0, 5).map((row: any) => ({ price: Number(row[0]), size: Number(row[1]), notional: Number(row[0]) * Number(row[1]) }));
+        exchange.top5_bid_levels = bids;
+        exchange.top5_ask_levels = asks;
+        const bidDepth = bids.reduce((sum, level) => sum + level.notional, 0);
+        const askDepth = asks.reduce((sum, level) => sum + level.notional, 0);
+        exchange.top5_bid_depth_usd = bidDepth;
+        exchange.top5_ask_depth_usd = askDepth;
+        exchange.top5_imbalance = (bidDepth - askDepth) / Math.max(1, bidDepth + askDepth);
+        exchange.imbalance = exchange.top5_imbalance;
+        exchange.depth_usd = Math.min(bidDepth, askDepth);
+      }
+      const coinbase = coinbaseResult.status === 'fulfilled'
+        ? coinbaseResult.value
+        : coinbaseUnavailable(asset, 'Coinbase public feed is temporarily unavailable.');
+      const { discordEmbeds: _oldEmbeds, ...base } = current;
+      const updatedBase = { ...base, timestamp: Date.now(), exchange, coinbase };
+      const updated: EnrichedMarketSnapshot = { ...updatedBase, discordEmbeds: [makeDiscordEmbed(updatedBase)] };
+      this.snapshots.set(asset, updated);
+      this.auxiliaryLast.set(asset, Date.now());
+      this.emit('snapshot', updated);
+      return updated;
+    })().finally(() => this.auxiliaryInflight.delete(asset));
+    this.auxiliaryInflight.set(asset, task);
+    return task;
+  }
+
+  private async fetchCoinbaseFlow(asset: string) {
+    const product = COINBASE_PRODUCTS[asset];
+    if (!product) return coinbaseUnavailable(asset, 'Coinbase USD market unavailable for this asset.');
+    const base = 'https://api.exchange.coinbase.com';
+    const [book, trades] = await Promise.all([
+      fetchJson(`${base}/products/${product}/book?level=2`, 4_000),
+      fetchJson(`${base}/products/${product}/trades?limit=100`, 4_000),
+    ]);
+    const now = Date.now();
+    const bids = (book.bids ?? []).map((row: any) => [Number(row[0]), Number(row[1])]).filter((x: number[]) => x[0] > 0 && x[1] > 0).sort((a: number[], b: number[]) => b[0] - a[0]);
+    const asks = (book.asks ?? []).map((row: any) => [Number(row[0]), Number(row[1])]).filter((x: number[]) => x[0] > 0 && x[1] > 0).sort((a: number[], b: number[]) => a[0] - b[0]);
+    const recent = (Array.isArray(trades) ? trades : []).filter((trade: any) => {
+      const time = Date.parse(String(trade.time ?? ''));
+      return Number.isFinite(time) && now - time <= 10_000;
+    });
+    const buy = recent.filter((trade: any) => String(trade.side).toUpperCase() === 'BUY')
+      .reduce((sum: number, trade: any) => sum + Number(trade.price) * Number(trade.size), 0);
+    const sell = recent.filter((trade: any) => String(trade.side).toUpperCase() === 'SELL')
+      .reduce((sum: number, trade: any) => sum + Number(trade.price) * Number(trade.size), 0);
+    const bid = bids[0]?.[0] ?? null;
+    const ask = asks[0]?.[0] ?? null;
+    const bidDepth = bids.slice(0, 10).reduce((sum: number, row: number[]) => sum + row[0] * row[1], 0);
+    const askDepth = asks.slice(0, 10).reduce((sum: number, row: number[]) => sum + row[0] * row[1], 0);
+    const top3Bid = bids.slice(0, 3).reduce((sum: number, row: number[]) => sum + row[0] * row[1], 0);
+    const top3Ask = asks.slice(0, 3).reduce((sum: number, row: number[]) => sum + row[0] * row[1], 0);
+    const total = buy + sell;
+    return {
+      source: 'COINBASE', asset, product, available: bids.length > 0 && asks.length > 0 && recent.length > 0,
+      fresh: true, trade_count: recent.length, buy_notional: buy, sell_notional: sell,
+      net_flow_pct: total > 0 ? ((buy - sell) / total) * 100 : null,
+      bid, ask, spread_pct: bid && ask ? ((ask - bid) / ((ask + bid) / 2)) * 100 : null,
+      imbalance: bidDepth + askDepth > 0 ? (bidDepth - askDepth) / (bidDepth + askDepth) : null,
+      depth_usd: Math.min(bidDepth, askDepth),
+      top3_bid_depth_usd: top3Bid, top3_ask_depth_usd: top3Ask,
+      top3_imbalance: top3Bid + top3Ask > 0 ? (top3Bid - top3Ask) / (top3Bid + top3Ask) : null,
+      book_age: 0, trade_age: recent.length ? 0 : null, last_price: recent[0]?.price ? Number(recent[0].price) : null,
+      persistent_book_side: null,
+      reason: recent.length ? 'fresh Coinbase public book and trades' : 'Coinbase book is fresh; no recent trades in the 10-second window',
+    };
+  }
 
   ingest(input: MarketDataInput): EnrichedMarketSnapshot {
     const asset = String(input?.asset ?? '').toUpperCase();
-    if (!ASSETS.has(asset)) throw new Error('Unsupported market asset');
+    if (!ASSET_SET.has(asset)) throw new Error('Unsupported market asset');
     if (!input.timeframes || !input.timeframes['5m'] || !input.timeframes['15m']) {
       throw new Error('Both 5m and 15m candle series are required');
     }
@@ -81,10 +276,10 @@ export class MarketDataHub extends EventEmitter {
     const timestamp = Number(input.timestamp) || Date.now();
     const price = Number((input.exchange as any)?.last_price) || five.at(-1)!.close;
     const base = {
-      asset, timestamp, source: String(input.source || 'btc-safe-trader-v2').slice(0, 80),
+      asset, timestamp, source: String(input.source || 'binance-canonical-market-data').slice(0, 80),
       price,
       exchange: input.exchange && typeof input.exchange === 'object' ? input.exchange : {},
-      coinbase: input.coinbase && typeof input.coinbase === 'object' ? input.coinbase : {},
+      coinbase: input.coinbase && typeof input.coinbase === 'object' ? input.coinbase : coinbaseUnavailable(asset, 'Waiting for Coinbase refresh.'),
       timeframes: {
         '5m': { candles: five, analysis: analyzeOhlcv(five, asset, '5m'), chartDatasets: [] as unknown[] },
         '15m': { candles: fifteen, analysis: analyzeOhlcv(fifteen, asset, '15m'), chartDatasets: [] as unknown[] },
