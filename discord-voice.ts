@@ -78,6 +78,23 @@ function attachAudioReceiver(guildId: string): void {
       activeReceivers.delete(key);
       if (!incomingAudioHandler || totalBytes < 48_000 * 2 * 0.4) return;
       const pcm16k = downsample48kStereoTo16kMono(Buffer.concat(chunks));
+      let energy = 0;
+      let peak = 0;
+      let clipped = 0;
+      const sampleCount = Math.floor(pcm16k.length / 2);
+      for (let index = 0; index < sampleCount; index += 1) {
+        const value = Math.abs(pcm16k.readInt16LE(index * 2));
+        energy += value * value;
+        peak = Math.max(peak, value);
+        if (value >= 32_700) clipped += 1;
+      }
+      const rms = sampleCount ? Math.sqrt(energy / sampleCount) : 0;
+      const clippingRatio = sampleCount ? clipped / sampleCount : 1;
+      if (rms < 180 || clippingRatio > 0.15) {
+        console.warn(`[discord-voice] Discarded low-quality audio from ${userId}: RMS=${rms.toFixed(0)}, peak=${peak}, clipped=${(clippingRatio * 100).toFixed(1)}%.`);
+        return;
+      }
+      console.info(`[discord-voice] Received ${(pcm16k.length / 32_000).toFixed(2)}s PCM audio from ${userId}; RMS=${rms.toFixed(0)}.`);
       Promise.resolve(incomingAudioHandler({ guildId, userId, pcm16k })).catch((error: unknown) => {
         console.error('[discord-voice] Incoming audio processing failed:', error instanceof Error ? error.message : 'unknown error');
       });
