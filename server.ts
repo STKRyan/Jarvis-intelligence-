@@ -304,6 +304,26 @@ app.post('/api/interactions', (req: Request, res: Response) => {
     return;
   }
 
+  // Route only interactions addressed to this Discord application.
+  // Reject missing configuration and mismatched application IDs before
+  // executing any command-specific logic.
+  const configuredApplicationId = process.env.DISCORD_APPLICATION_ID?.trim();
+  if (!configuredApplicationId) {
+    console.error('DISCORD_APPLICATION_ID is not configured; rejecting Discord interaction.');
+    res.status(503).json({ error: 'Discord application routing is not configured.' });
+    return;
+  }
+
+  const incomingApplicationId = req.body?.application_id;
+  if (
+    typeof incomingApplicationId !== 'string' ||
+    incomingApplicationId !== configuredApplicationId
+  ) {
+    console.warn('Rejected Discord interaction for a different or missing application ID.');
+    res.status(403).json({ error: 'Interaction is not addressed to this application.' });
+    return;
+  }
+
   // Discord application command: /status
   if (isDiscordStatusCommand(req.body)) {
     return res.status(200).json({
