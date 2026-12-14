@@ -218,15 +218,17 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     drawIndicatorLine(analysis?.indicators?.ema20, '#38BDF8', [4, 3]);
     drawIndicatorLine(analysis?.indicators?.vwap, '#A78BFA', [2, 3]);
 
-    // Overlay legend
-    ctx.font = '9px "JetBrains Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#F59E0B';
-    ctx.fillText('SMA20', padLeft + 6, padTop + 12);
-    ctx.fillStyle = '#38BDF8';
-    ctx.fillText('EMA20', padLeft + 56, padTop + 12);
-    ctx.fillStyle = '#A78BFA';
-    ctx.fillText('VWAP', padLeft + 106, padTop + 12);
+    // Overlay legend only appears when the canonical analysis is available.
+    if (analysis?.indicators) {
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#F59E0B';
+      ctx.fillText('SMA20', padLeft + 6, padTop + 12);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillText('EMA20', padLeft + 56, padTop + 12);
+      ctx.fillStyle = '#A78BFA';
+      ctx.fillText('VWAP', padLeft + 106, padTop + 12);
+    }
 
     // Latest price tag on right axis
     const last = visible[visible.length - 1];
