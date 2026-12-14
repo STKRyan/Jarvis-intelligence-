@@ -58,3 +58,10 @@ export function discordInteractionResponse(body: unknown): {
   }
   return { type: 4, data: { content: 'Jarvis Enterprises Command Received.' } };
 }
+
+/** True only for Discord's /status application-command interaction. */
+export function isDiscordStatusCommand(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const interaction = body as { type?: unknown; data?: { name?: unknown } };
+  return interaction.type === 2 && interaction.data?.name === 'status';
+}
