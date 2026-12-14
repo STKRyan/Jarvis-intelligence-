@@ -171,6 +171,30 @@ export default function App() {
     setPriceSource('binance');
     setLastUpdated(marketStream.lastMessageAt ?? Date.now());
   }, [marketStream.prices, marketStream.lastMessageAt]);
+
+  // The BTC worker is the single source of truth for BTC candles and order-book
+  // snapshots. Keep the dashboard's 5m and 15m views synchronized to that feed.
+  useEffect(() => {
+    const snapshot = marketStream.btcSnapshot;
+    if (!snapshot || Date.now() - snapshot.timestamp > 30_000 ||
+        Date.now() - snapshot.timestamp < -5_000) return;
+    if (Array.isArray(snapshot.candles5m) && snapshot.candles5m.length >= 5) {
+      setCandles5m(snapshot.candles5m);
+    }
+    if (Array.isArray(snapshot.candles15m) && snapshot.candles15m.length >= 5) {
+      setCandles15m(snapshot.candles15m);
+    }
+    const rawBids = snapshot.orderBook?.bids ?? [];
+    const rawAsks = snapshot.orderBook?.asks ?? [];
+    if (rawBids.length > 0 && rawAsks.length > 0) {
+      const parsedBook = analyzeOrderBook(rawBids, rawAsks);
+      setBids(parsedBook.bids);
+      setAsks(parsedBook.asks);
+      setBookMetrics(parsedBook.metrics);
+    }
+    setChartSource('binance');
+    setLastUpdated(snapshot.timestamp);
+  }, [marketStream.btcSnapshot]);
   const [candles5m, setCandles5m] = useState<Candle[]>([]);
   const [candles15m, setCandles15m] = useState<Candle[]>([]);
   const [bids, setBids] = useState<OrderBookLevel[]>([]);
@@ -410,7 +434,11 @@ export default function App() {
 
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
   const fetchPrices = useCallback(async () => {
-    const syms = TRACKED_MARKETS.map((m) => m.symbol).join(',');
+    const btcIsFresh = Boolean(marketStream.btcSnapshot &&
+      Date.now() - marketStream.btcSnapshot.timestamp <= 15_000);
+    const syms = TRACKED_MARKETS
+      .filter((market) => !btcIsFresh || market.symbol !== 'BTC')
+      .map((m) => m.symbol).join(',');
     try {
       const res = await fetch(`/api/market/prices?symbols=${encodeURIComponent(syms)}`);
       const data = (await res.json()) as {
@@ -419,7 +447,7 @@ export default function App() {
         prices?: Record<string, MarketPrice>;
       };
       if (res.ok && data.prices && Object.keys(data.prices).length > 0) {
-        setPrices(data.prices);
+        setPrices((current) => ({ ...current, ...data.prices }));
         setPriceSource(data.source);
         setSecondarySource(data.secondarySource ?? null);
         setLastUpdated(Date.now());
@@ -436,7 +464,7 @@ export default function App() {
     setSecondarySource(null);
     setLastUpdated(Date.now());
     return replay;
-  }, [priceSource]);
+  }, [priceSource, marketStream.btcSnapshot]);
 
   // ---------- Fetch SEPARATE 5m & 15m Candles + Order Book ----------
   const fetchMarketData = useCallback(
@@ -448,37 +476,49 @@ export default function App() {
       let rawBids: Array<[number, number]> = [];
       let rawAsks: Array<[number, number]> = [];
 
-      try {
-        const [k5Res, k15Res, dRes] = await Promise.all([
-          fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=5m&limit=80`),
-          fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=15m&limit=80`),
-          fetch(`/api/market/depth?symbol=${encodeURIComponent(pair)}&limit=20`),
-        ]);
-        if (k5Res.ok) {
-          const k5 = (await k5Res.json()) as { source: FeedSource; candles?: Candle[] };
-          if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
-            next5 = k5.candles;
-            nextSource = k5.source;
+      const btcSnapshot = symbol === 'BTC' ? marketStream.btcSnapshot : null;
+      const btcSnapshotFresh = Boolean(btcSnapshot &&
+        Date.now() - btcSnapshot.timestamp <= 15_000 &&
+        Date.now() - btcSnapshot.timestamp >= -5_000);
+      if (btcSnapshotFresh && btcSnapshot) {
+        next5 = Array.isArray(btcSnapshot.candles5m) ? btcSnapshot.candles5m : [];
+        next15 = Array.isArray(btcSnapshot.candles15m) ? btcSnapshot.candles15m : [];
+        rawBids = btcSnapshot.orderBook?.bids ?? [];
+        rawAsks = btcSnapshot.orderBook?.asks ?? [];
+        nextSource = 'binance';
+      } else {
+        try {
+          const [k5Res, k15Res, dRes] = await Promise.all([
+            fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=5m&limit=80`),
+            fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=15m&limit=80`),
+            fetch(`/api/market/depth?symbol=${encodeURIComponent(pair)}&limit=20`),
+          ]);
+          if (k5Res.ok) {
+            const k5 = (await k5Res.json()) as { source: FeedSource; candles?: Candle[] };
+            if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
+              next5 = k5.candles;
+              nextSource = k5.source;
+            }
           }
-        }
-        if (k15Res.ok) {
-          const k15 = (await k15Res.json()) as { candles?: Candle[] };
-          if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
-            next15 = k15.candles;
+          if (k15Res.ok) {
+            const k15 = (await k15Res.json()) as { candles?: Candle[] };
+            if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
+              next15 = k15.candles;
+            }
           }
-        }
-        if (dRes.ok) {
-          const d = (await dRes.json()) as {
-            bids?: Array<[number, number]>;
-            asks?: Array<[number, number]>;
-          };
-          if (Array.isArray(d.bids) && d.bids.length > 0) {
-            rawBids = d.bids;
-            rawAsks = d.asks ?? [];
+          if (dRes.ok) {
+            const d = (await dRes.json()) as {
+              bids?: Array<[number, number]>;
+              asks?: Array<[number, number]>;
+            };
+            if (Array.isArray(d.bids) && d.bids.length > 0) {
+              rawBids = d.bids;
+              rawAsks = d.asks ?? [];
+            }
           }
+        } catch {
+          // Use labeled fallback below
         }
-      } catch {
-        // Use labeled fallback below
       }
 
       if (next5.length < 15) {
@@ -514,7 +554,7 @@ export default function App() {
         }
       }
     },
-    [announce, prices]
+    [announce, prices, marketStream.btcSnapshot]
   );
 
   // ---------- Parallel 7-Market Best-Setup Scanner ----------
