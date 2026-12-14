@@ -138,7 +138,8 @@ export class MarketDataHub extends EventEmitter {
     try {
       const symbols = ASSETS.map((asset) => `${asset}USDT`);
       const tickerRows = await fetchBinance('/api/v3/ticker/24hr', { symbols: JSON.stringify(symbols) }).catch(() => []);
-      const tickerMap = new Map<string, any>((Array.isArray(tickerRows) ? tickerRows : []).map((row: any) => [String(row.symbol), row]));
+      const tickerMap = new Map<string, any>();
+      for (const row of (Array.isArray(tickerRows) ? tickerRows : []) as any[]) tickerMap.set(String(row.symbol), row);
       const results = await Promise.all(ASSETS.map(async (asset) => {
         try {
           const pair = `${asset}USDT`;
