@@ -4,6 +4,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import {
   discordInteractionResponse,
+  isDiscordStatusCommand,
   verifyDiscordInteractionSignature,
 } from '../discord-signature.ts';
 
@@ -49,9 +50,8 @@ test('preserves Discord PING response', () => {
   assert.deepEqual(discordInteractionResponse({ type: 1 }), { type: 1 });
 });
 
-test('responds to the Discord /status application command', () => {
-  assert.deepEqual(discordInteractionResponse({ type: 2, data: { name: 'status' } }), {
-    type: 4,
-    data: { content: 'Jarvis Enterprises Command Received.' },
-  });
+test('recognizes only the Discord /status application command', () => {
+  assert.equal(isDiscordStatusCommand({ type: 2, data: { name: 'status' } }), true);
+  assert.equal(isDiscordStatusCommand({ type: 1, data: { name: 'status' } }), false);
+  assert.equal(isDiscordStatusCommand({ type: 2, data: { name: 'help' } }), false);
 });
