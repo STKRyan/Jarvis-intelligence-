@@ -442,6 +442,32 @@ export default function App() {
   // ---------- Fetch SEPARATE 5m & 15m Candles + Order Book ----------
   const fetchMarketData = useCallback(
     async (symbol: string) => {
+      const canonical = marketStream.snapshots[symbol];
+      if (canonical) {
+        const next5 = canonical.timeframes['5m']?.candles ?? [];
+        const next15 = canonical.timeframes['15m']?.candles ?? [];
+        if (next5.length >= 15) setCandles5m(next5);
+        if (next15.length >= 15) setCandles15m(next15);
+        setChartSource('binance');
+        setPriceSource('binance');
+        setLastUpdated(canonical.timestamp);
+        const exchange = canonical.exchange as Record<string, any>;
+        const rawBids = Array.isArray(exchange.top5_bid_levels)
+          ? exchange.top5_bid_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+          : [];
+        const rawAsks = Array.isArray(exchange.top5_ask_levels)
+          ? exchange.top5_ask_levels.map((level: any) => [Number(level.price), Number(level.size)] as [number, number])
+          : [];
+        if (rawBids.length && rawAsks.length) {
+          const parsedBook = analyzeOrderBook(rawBids, rawAsks);
+          setBids(parsedBook.bids);
+          setAsks(parsedBook.asks);
+          setBookMetrics(parsedBook.metrics);
+          setAnomalies(detectAnomalies(symbol, next5, parsedBook.metrics, prices[symbol]));
+        }
+        return;
+      }
+
       const pair = `${symbol}USDT`;
       let next5: Candle[] = [];
       let next15: Candle[] = [];
@@ -515,7 +541,7 @@ export default function App() {
         }
       }
     },
-    [announce, prices]
+    [announce, prices, marketStream.snapshots]
   );
 
   // ---------- Parallel 7-Market Best-Setup Scanner ----------
