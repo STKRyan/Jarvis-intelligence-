@@ -9,7 +9,7 @@ import { MarketDataHub } from './src/server/market-data-hub.ts';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { connectJarvisVoice, playJarvisVoiceAudio, setIncomingAudioHandler, startJarvisVoiceGateway } from './discord-voice.ts';
+import { connectJarvisVoice, playJarvisVoiceTestTone, startJarvisVoiceGateway } from './discord-voice.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -152,7 +152,6 @@ type MarketPricesPayload = {
 
 const MARKET_PRICE_CACHE_TTL_MS = 10_000;
 const MARKET_PRICE_STALE_TTL_MS = 60_000;
-
 // ---------- Canonical market-data service and fan-out ----------
 // MarketDataHub owns public provider polling, normalized cache, analysis and fan-out.
 app.get('/api/market/snapshot', (req: Request, res: Response) => {
@@ -323,7 +322,17 @@ async function publishMarketDiscordBoard() {
     const response = marketDiscordMessageId
       ? await fetch(`${url}/messages/${marketDiscordMessageId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
       : await fetch(`${url}?wait=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) });
-    if (!response.ok) throw new Error(`Discord webhook HTTP ${response.status}`);
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => ({})) as { retry_after?: number };
+      if (response.status === 429) {
+        const rawRetry = errorBody.retry_after ?? response.headers.get('retry-after');
+        const retrySeconds = rawRetry == null ? Number.NaN : Number(rawRetry);
+        const waitMs = Number.isFinite(retrySeconds) ? Math.max(15_000, retrySeconds * 1000) : 60_000;
+        marketDiscordLastSentAt = Date.now() + waitMs - 15_000;
+        throw new Error(`Discord webhook rate-limited; retrying in ${Math.ceil(waitMs / 1000)}s`);
+      }
+      throw new Error(`Discord webhook HTTP ${response.status}`);
+    }
     const result = await response.json().catch(() => ({})) as { id?: string };
     if (result.id) marketDiscordMessageId = result.id;
   } catch (error) {
@@ -491,6 +500,7 @@ const JARVIS_ALERT_INTERVALS = ['5m', '15m'] as const;
 const JARVIS_DISCORD_COMMANDS = [
   { name: 'status', description: 'Check whether the Jarvis backend is responding.' },
   { name: 'join', description: 'Connect Jarvis voice to its locked voice channel.' },
+  { name: 'voice-test', description: 'Play a short, low-volume audio test in Jarvis voice.' },
   {
     name: 'alert',
     description: 'Get a live crypto market snapshot for a paper-trading timeframe.',
@@ -654,6 +664,57 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
         } catch (updateError) {
           const updateMessage = updateError instanceof Error ? updateError.message : 'Unknown Discord response error.';
           console.error('[discord-voice] Failed to report /join error:', updateMessage);
+        }
+      });
+    return;
+  }
+
+  if (commandName === 'voice-test') {
+    const guildId = typeof req.body?.guild_id === 'string' ? req.body.guild_id : '';
+    const interactionToken = typeof req.body?.token === 'string' ? req.body.token : '';
+    const rawPermissions = req.body?.member?.permissions;
+    let permissions = 0n;
+    try { permissions = BigInt(typeof rawPermissions === 'string' ? rawPermissions : '0'); } catch { permissions = 0n; }
+    const canManageVoice = (permissions & 8n) !== 0n || (permissions & 16n) !== 0n;
+
+    if (!guildId || !interactionToken) {
+      res.status(200).json(discordReply('Use /voice-test inside the Jarvis Discord server.'));
+      return;
+    }
+    if (!canManageVoice) {
+      res.status(200).json(discordReply('Only a server administrator or member with Manage Channels can run the voice test.'));
+      return;
+    }
+
+    res.status(200).json({ type: 5, data: { flags: 64 } });
+    void playJarvisVoiceTestTone(guildId)
+      .then(async () => {
+        const response = await fetch(
+          `https://discord.com/api/v10/webhooks/${JARVIS_DISCORD_APPLICATION_ID}/${interactionToken}/messages/@original`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content: 'Voice test finished. If you heard the short tone, Discord audio output is working.' }),
+            signal: AbortSignal.timeout(10_000),
+          }
+        );
+        if (!response.ok) console.error(`[discord-voice] Could not update /voice-test response: Discord HTTP ${response.status}.`);
+      })
+      .catch(async (error: unknown) => {
+        const reason = error instanceof Error ? error.message : 'Unknown audio playback error.';
+        console.error('[discord-voice] /voice-test failed:', reason);
+        try {
+          await fetch(
+            `https://discord.com/api/v10/webhooks/${JARVIS_DISCORD_APPLICATION_ID}/${interactionToken}/messages/@original`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: `Voice test failed: ${reason}` }),
+              signal: AbortSignal.timeout(10_000),
+            }
+          );
+        } catch (updateError) {
+          console.error('[discord-voice] Could not report /voice-test failure:', updateError instanceof Error ? updateError.message : 'Unknown response error.');
         }
       });
     return;
