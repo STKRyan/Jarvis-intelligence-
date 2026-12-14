@@ -4,7 +4,6 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { createServer } from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MarketDataHub } from './src/server/market-data-hub.ts';
 import { fileURLToPath } from 'url';
@@ -157,34 +156,7 @@ const MARKET_PRICE_STALE_TTL_MS = 60_000;
 // ---------- Canonical market-data ingress, analysis and fan-out ----------
 // btc-safe-trader-v2 is the sole upstream publisher. This app validates,
 // enriches once, then fans the same snapshot out to the dashboard and Discord.
-function tokenMatches(expected: string, supplied: string): boolean {
-  const a = Buffer.from(expected);
-  const b = Buffer.from(supplied);
-  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
-}
-
-app.post('/api/internal/market-data', (req: Request, res: Response) => {
-  const expected = process.env.JARVIS_MARKET_DATA_TOKEN?.trim() ?? '';
-  const supplied = req.header('x-jarvis-market-token') ?? '';
-  if (!expected || !tokenMatches(expected, supplied)) {
-    res.status(401).json({ accepted: false, error: 'Unauthorized market-data publisher.' });
-    return;
-  }
-  try {
-    const snapshot = marketDataHub.ingest(req.body);
-    res.status(202).json({
-      accepted: true,
-      asset: snapshot.asset,
-      timestamp: snapshot.timestamp,
-      discordEmbeds: snapshot.discordEmbeds,
-      chartData: snapshot.timeframes,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Invalid market-data payload.';
-    res.status(400).json({ accepted: false, error: message });
-  }
-});
-
+// MarketDataHub owns provider polling, analysis, cache and fan-out.
 app.get('/api/market/snapshot', (req: Request, res: Response) => {
   const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const snapshot = marketDataHub.getSnapshot(symbol);
@@ -220,8 +192,9 @@ app.get('/api/market/klines', (req: Request, res: Response) => {
   res.json({ source: 'binance', symbol: `${symbol}USDT`, interval, timestamp: snapshot.timestamp, candles: candles.slice(-limit) });
 });
 
-app.get('/api/market/depth', (req: Request, res: Response) => {
+app.get('/api/market/depth', async (req: Request, res: Response) => {
   const symbol = String(req.query.symbol ?? 'BTCUSDT').toUpperCase().replace(/USDT$/, '').replace(/[^A-Z0-9]/g, '');
+  await marketDataHub.refreshAuxiliary(symbol);
   const snapshot = marketDataHub.getSnapshot(symbol);
   const exchange = snapshot?.exchange ?? {};
   const bids = Array.isArray((exchange as any).top5_bid_levels)
@@ -237,11 +210,12 @@ app.get('/api/market/depth', (req: Request, res: Response) => {
   res.json({ source: 'binance-live-tape', symbol: `${symbol}USDT`, timestamp: snapshot?.timestamp ?? Date.now(), bids, asks });
 });
 
-app.get('/api/market/coinbase', (req: Request, res: Response) => {
+app.get('/api/market/coinbase', async (req: Request, res: Response) => {
   const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  await marketDataHub.refreshAuxiliary(symbol);
   const snapshot = marketDataHub.getSnapshot(symbol);
   if (!snapshot) {
-    res.status(503).json({ available: false, symbol, reason: 'Waiting for canonical market-data publisher.', timestamp: Date.now() });
+    res.status(503).json({ available: false, symbol, reason: 'Waiting for canonical market-data service.', timestamp: Date.now() });
     return;
   }
   const raw = snapshot.coinbase as Record<string, any>;
@@ -338,7 +312,7 @@ marketDataHub.on('ticker', (prices) => {
 });
 
 async function publishMarketDiscordBoard() {
-  const webhook = process.env.DISCORD_MARKET_CHART_WEBHOOK_URL?.trim() || process.env.DISCORD_BTC_CHART_WEBHOOK_URL?.trim();
+  const webhook = process.env.DISCORD_MARKET_CHART_WEBHOOK_URL?.trim() || process.env.DISCORD_BTC_CHART_WEBHOOK_URL?.trim() || process.env.DISCORD_WEBHOOK_URL?.trim();
   if (!webhook || marketDiscordPublishBusy || Date.now() - marketDiscordLastSentAt < 15_000) return;
   const snapshots = marketDataHub.getAllSnapshots();
   if (!snapshots.length) return;
@@ -2053,7 +2027,8 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Jarvis Enterprises 3.0 Express + market WebSocket server running on port ${PORT}`);
+    marketDataHub.start();
+    console.log(`Jarvis Enterprises 3.0 Express + canonical market WebSocket server running on port ${PORT}`);
   });
 }
 
