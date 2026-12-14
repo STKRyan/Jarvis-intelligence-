@@ -304,6 +304,16 @@ app.post('/api/interactions', (req: Request, res: Response) => {
     return;
   }
 
+  // Discord application command: /status
+  if (req.body?.type === 2 && req.body?.data?.name === 'status') {
+    return res.status(200).json({
+      type: 4,
+      data: {
+        content: 'Jarvis Enterprises backend is online and responding.',
+      },
+    });
+  }
+
   return res.status(200).json(discordInteractionResponse(req.body));
 });
 
