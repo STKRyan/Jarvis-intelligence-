@@ -4,8 +4,8 @@ The existing `Jarvis-enterpris` web service owns the canonical public market fee
 
 ## Single-source flow
 
-1. `MarketDataHub` refreshes the seven-asset spot/candle cache on a 10-second cadence.
-2. The hub computes RSI, Connors RSI, SMA/EMA, relative volume, pivot support/resistance, and double-top/bottom state once per accepted update.
+1. `MarketDataHub` refreshes the seven-asset spot/candle cache on a 5-second cadence.
+2. The hub computes RSI, Connors RSI, SMA/EMA, session-anchored VWAP, relative volume, pivot support/resistance, and double-top/bottom state once per accepted update.
 3. The same enriched snapshot is broadcast through the existing dashboard `/ws/market` WebSocket.
 4. The same snapshot is formatted into a compact multi-asset Discord chart-board embed and edited on a 15-second cadence.
 5. Dashboard prices, klines, depth, Coinbase evidence, scanner rows, and Discord `/alert` all read from the same hub.
