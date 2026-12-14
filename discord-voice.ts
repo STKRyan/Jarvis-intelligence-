@@ -37,6 +37,16 @@ voiceClient.once('ready', () => {
   console.info('[discord-voice] Audio dependency report:', generateDependencyReport());
   resolveClientReady();
 });
+voiceClient.on('voiceStateUpdate', (oldState, newState) => {
+  if (newState.id !== voiceClient.user?.id) return;
+  console.info('[discord-voice] Gateway voice-state handshake:', {
+    guildId: newState.guild.id,
+    channelId: newState.channelId,
+    sessionChanged: oldState.sessionId !== newState.sessionId,
+    selfMute: newState.selfMute,
+    selfDeaf: newState.selfDeaf,
+  });
+});
 voiceClient.on('error', (error) => {
   console.error('[discord-voice] Gateway client error:', error.message);
 });
@@ -130,6 +140,12 @@ export async function connectJarvisVoice(guildId: string): Promise<void> {
   } catch (error) {
     connection.destroy();
     const reason = error instanceof Error ? error.message : 'Unknown voice connection error.';
+    console.error('[discord-voice] Voice handshake did not reach Ready:', {
+      guildId: guild.id,
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      lastConnectionState: connection.state.status,
+      reason,
+    });
     throw new Error(`Jarvis could not establish the voice connection: ${reason}`);
   }
 }
