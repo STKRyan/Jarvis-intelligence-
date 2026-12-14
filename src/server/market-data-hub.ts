@@ -88,6 +88,7 @@ function makeDiscordEmbed(snapshot: Omit<EnrichedMarketSnapshot, 'discordEmbeds'
   const change = Number((snapshot.exchange as any).change24h ?? 0);
   return {
     title: `JARVIS MARKET CHART · ${snapshot.asset}`,
+    url: 'https://jarvis-enterpris.onrender.com',
     description: `Spot $${money(snapshot.price)} · 24h ${change >= 0 ? '+' : ''}${change.toFixed(2)}% · Source: ${snapshot.source} · Updated <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
     color: 0x38bdf8,
     fields: [
