@@ -153,15 +153,13 @@ type MarketPricesPayload = {
 const MARKET_PRICE_CACHE_TTL_MS = 10_000;
 const MARKET_PRICE_STALE_TTL_MS = 60_000;
 
-// ---------- Canonical market-data ingress, analysis and fan-out ----------
-// btc-safe-trader-v2 is the sole upstream publisher. This app validates,
-// enriches once, then fans the same snapshot out to the dashboard and Discord.
-// MarketDataHub owns provider polling, analysis, cache and fan-out.
+// ---------- Canonical market-data service and fan-out ----------
+// MarketDataHub owns public provider polling, normalized cache, analysis and fan-out.
 app.get('/api/market/snapshot', (req: Request, res: Response) => {
   const symbol = String(req.query.symbol ?? 'BTC').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const snapshot = marketDataHub.getSnapshot(symbol);
   if (!snapshot) {
-    res.status(503).json({ status: 'warming', symbol, error: 'Waiting for the canonical market-data publisher.' });
+    res.status(503).json({ status: 'warming', symbol, error: 'Waiting for the canonical market-data service.' });
     return;
   }
   res.json(snapshot);
