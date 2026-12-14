@@ -244,7 +244,29 @@ app.get('/api/market/coinbase', (req: Request, res: Response) => {
     res.status(503).json({ available: false, symbol, reason: 'Waiting for canonical market-data publisher.', timestamp: Date.now() });
     return;
   }
-  res.json(snapshot.coinbase);
+  const raw = snapshot.coinbase as Record<string, any>;
+  const buy = Number(raw.buy_notional ?? 0);
+  const sell = Number(raw.sell_notional ?? 0);
+  const total = buy + sell;
+  res.json({
+    available: Boolean(raw.available),
+    symbol,
+    product: typeof raw.product === 'string' ? raw.product : undefined,
+    timestamp: snapshot.timestamp,
+    freshnessSec: Number.isFinite(Number(raw.trade_age)) ? Number(raw.trade_age) : undefined,
+    bestBid: Number.isFinite(Number(raw.bid)) ? Number(raw.bid) : undefined,
+    bestAsk: Number.isFinite(Number(raw.ask)) ? Number(raw.ask) : undefined,
+    spreadBps: Number.isFinite(Number(raw.spread_pct)) ? Number(raw.spread_pct) * 100 : undefined,
+    takerBuyUsd: buy,
+    takerSellUsd: sell,
+    tradeBuyPct: total > 0 ? (buy / total) * 100 : undefined,
+    top3BidUsd: Number.isFinite(Number(raw.top3_bid_depth_usd)) ? Number(raw.top3_bid_depth_usd) : undefined,
+    top3AskUsd: Number.isFinite(Number(raw.top3_ask_depth_usd)) ? Number(raw.top3_ask_depth_usd) : undefined,
+    top3Imbalance: Number.isFinite(Number(raw.top3_imbalance)) ? Number(raw.top3_imbalance) : undefined,
+    flowSupportsWall: raw.persistent_book_side === 'UP' ? 'BID_CONFIRMED'
+      : raw.persistent_book_side === 'DOWN' ? 'ASK_CONFIRMED' : 'UNCONFIRMED',
+    reason: typeof raw.reason === 'string' ? raw.reason : undefined,
+  });
 });
 
 app.get('/api/market/scan', (req: Request, res: Response) => {
