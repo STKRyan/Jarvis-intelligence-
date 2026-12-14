@@ -42,7 +42,8 @@ test('canonical market hub computes analysis once and emits a dashboard snapshot
   assert.equal(snapshot.timeframes['5m'].candles.length, 140);
   assert.equal(typeof snapshot.timeframes['5m'].analysis.latest.rsi, 'number');
   assert.equal(typeof snapshot.timeframes['5m'].analysis.latest.connorsRsi, 'number');
-  assert.equal(snapshot.timeframes['15m'].chartDatasets.length, 5);
+  assert.equal(snapshot.timeframes['15m'].chartDatasets.length, 6);
+  assert.equal(typeof snapshot.timeframes['15m'].analysis.latest.vwap, 'number');
   assert.equal(snapshot.discordEmbeds.length, 1);
   assert.equal(hub.getPrices().BTC.price, 111.2);
 });
