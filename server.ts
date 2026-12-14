@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { discordInteractionResponse, verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,7 +11,13 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({
+  limit: '2mb',
+  // Preserve the exact original bytes for Discord's Ed25519 request verification.
+  verify: (req, _res, buf) => {
+    (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  },
+}));
 
 // Shared Gemini client (uses gemini-4-hydrogen with ThinkingLevel.HIGH)
 const ai = new GoogleGenAI({
@@ -278,6 +285,25 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
       prices: {},
     });
   }
+});
+
+// ---------- Discord Interactions Endpoint (Ed25519 verified) ----------
+
+app.post('/api/interactions', (req: Request, res: Response) => {
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+  const validSignature = verifyDiscordInteractionSignature({
+    signature: req.header('X-Signature-Ed25519'),
+    timestamp: req.header('X-Signature-Timestamp'),
+    rawBody,
+    publicKey: process.env.DISCORD_PUBLIC_KEY,
+  });
+
+  if (!validSignature) {
+    res.status(401).json({ error: 'Invalid Discord request signature.' });
+    return;
+  }
+
+  return res.status(200).json(discordInteractionResponse(req.body));
 });
 
 app.get('/api/market/klines', async (req: Request, res: Response) => {
