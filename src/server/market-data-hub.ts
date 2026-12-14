@@ -154,13 +154,21 @@ export class MarketDataHub extends EventEmitter {
           const fallbackStart = fifteen.length >= 97 ? fifteen[fifteen.length - 97].open : fifteen[0].open;
           const fallbackChange = fallbackStart > 0 ? ((latest.close / fallbackStart) - 1) * 100 : 0;
           const fallbackVolume = fifteen.slice(-96).reduce((sum, candle) => sum + candle.volume * candle.close, 0);
+          const previous = this.snapshots.get(asset);
+          const previousExchange = previous?.exchange ?? {};
           const exchange = {
             last_price: Number(ticker?.lastPrice) || latest.close,
             change24h: Number.isFinite(Number(ticker?.priceChangePercent)) ? Number(ticker.priceChangePercent) : fallbackChange,
             volume24h: Number.isFinite(Number(ticker?.quoteVolume)) ? Number(ticker.quoteVolume) : fallbackVolume,
-            top5_bid_levels: [], top5_ask_levels: [], source: 'binance-rest',
+            top5_bid_levels: (previousExchange as any).top5_bid_levels ?? [],
+            top5_ask_levels: (previousExchange as any).top5_ask_levels ?? [],
+            top5_bid_depth_usd: (previousExchange as any).top5_bid_depth_usd ?? 0,
+            top5_ask_depth_usd: (previousExchange as any).top5_ask_depth_usd ?? 0,
+            top5_imbalance: (previousExchange as any).top5_imbalance ?? 0,
+            imbalance: (previousExchange as any).imbalance ?? 0,
+            depth_usd: (previousExchange as any).depth_usd ?? 0,
+            source: 'binance-rest',
           };
-          const previous = this.snapshots.get(asset);
           return this.ingest({
             asset, timestamp: Date.now(), source: 'binance-canonical-market-data',
             timeframes: { '5m': { candles: five }, '15m': { candles: fifteen } },
@@ -193,7 +201,8 @@ export class MarketDataHub extends EventEmitter {
         fetchBinance('/api/v3/depth', { symbol: pair, limit: '5' }),
         this.fetchCoinbaseFlow(asset),
       ]);
-      const exchange = { ...current.exchange };
+      const latest = this.snapshots.get(asset) ?? current;
+      const exchange = { ...latest.exchange };
       if (depthResult.status === 'fulfilled') {
         const depth = depthResult.value;
         const bids = (depth.bids ?? []).slice(0, 5).map((row: any) => ({ price: Number(row[0]), size: Number(row[1]), notional: Number(row[0]) * Number(row[1]) }));
@@ -211,7 +220,7 @@ export class MarketDataHub extends EventEmitter {
       const coinbase = coinbaseResult.status === 'fulfilled'
         ? coinbaseResult.value
         : coinbaseUnavailable(asset, 'Coinbase public feed is temporarily unavailable.');
-      const { discordEmbeds: _oldEmbeds, ...base } = current;
+      const { discordEmbeds: _oldEmbeds, ...base } = latest;
       const updatedBase = { ...base, timestamp: Date.now(), exchange, coinbase };
       const updated: EnrichedMarketSnapshot = { ...updatedBase, discordEmbeds: [makeDiscordEmbed(updatedBase)] };
       this.snapshots.set(asset, updated);
