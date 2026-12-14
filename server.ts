@@ -560,6 +560,30 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
       return;
     }
 
+    if (symbol === 'BTC') {
+      const snapshot = latestBtcMarketSnapshot;
+      const ageMs = snapshot ? Date.now() - snapshot.timestamp : Number.POSITIVE_INFINITY;
+      if (!snapshot || ageMs < -5_000 || ageMs > 15_000) {
+        res.status(200).json(discordReply('The shared BTC feed is not fresh (last update is older than 15 seconds). No call issued; the dashboard and bot are waiting for the same source feed.'));
+        return;
+      }
+      const analysis = snapshot.analysis && typeof snapshot.analysis === 'object'
+        ? snapshot.analysis as Record<string, unknown>
+        : {};
+      const view = analysis[timeframe] && typeof analysis[timeframe] === 'object'
+        ? analysis[timeframe] as Record<string, unknown>
+        : {};
+      const side = String(view.side ?? 'WAIT').toUpperCase();
+      const score = Number(view.score);
+      const rsi = Number(view.rsi);
+      const scoreText = Number.isFinite(score) ? `Chart checks: ${score}/5` : 'Chart checks: unavailable';
+      const rsiText = Number.isFinite(rsi) ? `RSI: ${rsi.toFixed(1)}` : 'RSI: unavailable';
+      res.status(200).json(discordReply(
+        `**Jarvis BTC ${timeframe} shared-feed snapshot**\\nPrice: ${snapshot.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}\\nDirection: ${side}\\n${scoreText} · ${rsiText}\\nSource: existing BTC scanner feed · age ${Math.max(0, Math.round(ageMs / 1000))}s\\nMode: paper-only; this is not an order or a guaranteed prediction.`
+      ));
+      return;
+    }
+
     try {
       const coinId = COINGECKO_ID_MAP[symbol];
       const url = new URL('https://api.coingecko.com/api/v3/simple/price');
