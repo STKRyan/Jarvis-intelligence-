@@ -650,6 +650,45 @@ export default function App() {
 
   // ---------- Live Independent Coinbase Exchange Tape + Wall Persistence ----------
   const fetchCoinbaseFlow = useCallback(async (sym: string) => {
+    const snapshot = sym === 'BTC' ? btcSnapshotRef.current : null;
+    const feed = snapshot?.coinbase;
+    if (snapshot && feed && Date.now() - snapshot.timestamp <= 15_000) {
+      const buy = Number(feed.buy_notional);
+      const sell = Number(feed.sell_notional);
+      const total = (Number.isFinite(buy) ? buy : 0) + (Number.isFinite(sell) ? sell : 0);
+      const bookAge = Number(feed.book_age);
+      const tradeAge = Number(feed.trade_age);
+      const netFlow = Number(feed.net_flow_pct);
+      const persistentSide = String(feed.persistent_book_side ?? '');
+      const flowSupportsWall: CoinbaseFlowSnapshot['flowSupportsWall'] =
+        persistentSide === 'UP' && netFlow > 0 ? 'BID_CONFIRMED' :
+        persistentSide === 'DOWN' && netFlow < 0 ? 'ASK_CONFIRMED' : 'UNCONFIRMED';
+      const spreadPct = Number(feed.spread_pct);
+      setCoinbaseFlow({
+        available: Boolean(feed.available && feed.fresh),
+        symbol: 'BTC',
+        product: typeof feed.product === 'string' ? feed.product : 'BTC-USD',
+        timestamp: snapshot.timestamp,
+        freshnessSec: Number.isFinite(bookAge) && Number.isFinite(tradeAge)
+          ? Math.max(bookAge, tradeAge)
+          : Number.isFinite(bookAge) ? bookAge : Number.isFinite(tradeAge) ? tradeAge : undefined,
+        bestBid: Number.isFinite(Number(feed.bid)) ? Number(feed.bid) : undefined,
+        bestAsk: Number.isFinite(Number(feed.ask)) ? Number(feed.ask) : undefined,
+        spreadBps: Number.isFinite(spreadPct) ? spreadPct * 100 : undefined,
+        takerBuyUsd: Number.isFinite(buy) ? buy : undefined,
+        takerSellUsd: Number.isFinite(sell) ? sell : undefined,
+        tradeBuyPct: total > 0 ? ((Number.isFinite(buy) ? buy : 0) / total) * 100 : undefined,
+        takerBuyCount: Number.isFinite(Number(feed.taker_buy_count)) ? Number(feed.taker_buy_count) : undefined,
+        takerSellCount: Number.isFinite(Number(feed.taker_sell_count)) ? Number(feed.taker_sell_count) : undefined,
+        top3BidUsd: Number.isFinite(Number(feed.top3_bid_usd)) ? Number(feed.top3_bid_usd) : undefined,
+        top3AskUsd: Number.isFinite(Number(feed.top3_ask_usd)) ? Number(feed.top3_ask_usd) : undefined,
+        top3Imbalance: Number.isFinite(Number(feed.top3_imbalance)) ? Number(feed.top3_imbalance) : undefined,
+        flowSupportsWall,
+        reason: typeof feed.reason === 'string' ? feed.reason : 'Shared BTC feed snapshot',
+      });
+      return;
+    }
+
     try {
       const res = await fetch(`/api/market/coinbase?symbol=${encodeURIComponent(sym)}`);
       if (!res.ok) return;
