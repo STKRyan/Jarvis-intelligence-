@@ -671,34 +671,30 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
       return;
     }
 
-    try {
-      const coinId = COINGECKO_ID_MAP[symbol];
-      const url = new URL('https://api.coingecko.com/api/v3/simple/price');
-      url.searchParams.set('ids', coinId);
-      url.searchParams.set('vs_currencies', 'usd');
-      url.searchParams.set('include_24hr_change', 'true');
-      const apiKey = process.env.COINGECKO_API_KEY?.trim();
-      const data = await fetchJsonWithTimeout(
-        url.toString(),
-        2200,
-        apiKey ? { 'x-cg-demo-api-key': apiKey } : {}
-      ) as Record<string, { usd?: number; usd_24h_change?: number }>;
-      const market = data[coinId];
-      if (typeof market?.usd !== 'number' || !Number.isFinite(market.usd)) {
-        throw new Error('The price provider returned no valid price.');
-      }
-      const change = Number(market.usd_24h_change ?? 0);
-      const sign = change > 0 ? '+' : '';
-      res.status(200).json(discordReply(
-        `**Jarvis ${symbol} ${timeframe} market snapshot**\nSpot reference: ${market.usd.toLocaleString('en-US', { maximumFractionDigits: 8 })}\n24h change: ${sign}${change.toFixed(2)}%\nMode: paper-only. This is a price snapshot, not a BUY/SELL signal or trade execution.`
-      ));
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Market data unavailable.';
-      res.status(200).json(discordReply(`Jarvis could not verify a live ${symbol} price: ${reason} No signal was issued.`));
+    const snapshot = marketDataHub.getSnapshot(symbol);
+    if (!snapshot) {
+      res.status(200).json(discordReply(`No canonical ${symbol} market feed is available yet. No price or signal was invented.`));
+      return;
     }
+    const frame = snapshot.timeframes[timeframe as '5m' | '15m'];
+    const latest = frame.analysis.latest;
+    const support = frame.analysis.structure.supports[0]?.price;
+    const resistance = frame.analysis.structure.resistances[0]?.price;
+    const money = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value)
+      ? value.toLocaleString('en-US', { maximumFractionDigits: 6 })
+      : 'warming';
+    const content = [
+      `**Jarvis ${symbol} ${timeframe} canonical market chart**`,
+      `Spot reference: $${money(snapshot.price)} · Source: ${snapshot.source}`,
+      `RSI 14: ${money(latest.rsi)} · Connors RSI: ${money(latest.connorsRsi)}`,
+      `SMA 20: ${money(latest.sma20)} · EMA 20: ${money(latest.ema20)}`,
+      `Support: ${money(support)} · Resistance: ${money(resistance)}`,
+      `Feed updated: <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
+      'Paper-only market evidence. Not a BUY/SELL instruction or trade execution.',
+    ].join('\\n');
+    res.status(200).json(discordReply(content));
     return;
   }
-
   res.status(200).json(discordReply('Unknown Jarvis command.'));
 });
 
