@@ -1,68 +1,68 @@
-import { useEffect, useRef, useState } from 'react';
-import type { MarketPrice } from '../types/jarvis';
+import { useEffect, useState } from 'react';
+import type { Candle, MarketPrice } from '../types/jarvis';
 
-type MarketStreamMessage =
-  | { type: 'connection'; connected: boolean; source: string; timestamp: number }
-  | { type: 'market-ticker'; source: string; timestamp: number; prices: Record<string, MarketPrice> };
+export interface BtcMarketSnapshot {
+  eventId: string;
+  timestamp: number;
+  symbol: 'BTC';
+  price: number;
+  candles5m?: Candle[];
+  candles15m?: Candle[];
+  orderBook?: { bids?: Array<[number, number]>; asks?: Array<[number, number]> };
+  exchange?: Record<string, unknown>;
+  coinbase?: Record<string, unknown>;
+  analysis?: Record<string, unknown>;
+}
+
+type MarketStreamConnection = {
+  connected: boolean;
+  source?: string;
+  timestamp?: number;
+};
 
 export function useMarketStream() {
   const [prices, setPrices] = useState<Record<string, MarketPrice>>({});
   const [connected, setConnected] = useState(false);
   const [lastMessageAt, setLastMessageAt] = useState<number | null>(null);
-  const retryDelay = useRef(1_000);
+  const [btcSnapshot, setBtcSnapshot] = useState<BtcMarketSnapshot | null>(null);
 
   useEffect(() => {
-    let socket: WebSocket | null = null;
-    let retryTimer: number | undefined;
-    let disposed = false;
+    const source = new EventSource('/api/market/stream');
+    source.onopen = () => setConnected(true);
+    source.onerror = () => setConnected(false);
 
-    const connect = () => {
-      if (disposed) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(`${protocol}//${window.location.host}/ws/market`);
+    source.addEventListener('connection', (rawEvent) => {
+      try {
+        const message = JSON.parse((rawEvent as MessageEvent).data) as MarketStreamConnection;
+        setConnected(Boolean(message.connected));
+      } catch {
+        setConnected(false);
+      }
+    });
 
-      socket.onopen = () => {
-        retryDelay.current = 1_000;
+    source.addEventListener('btc-market-snapshot', (rawEvent) => {
+      try {
+        const snapshot = JSON.parse((rawEvent as MessageEvent).data) as BtcMarketSnapshot;
+        if (snapshot.symbol !== 'BTC' || !Number.isFinite(snapshot.price) ||
+            !Number.isFinite(snapshot.timestamp)) return;
+        setBtcSnapshot(snapshot);
+        setPrices((current) => ({
+          ...current,
+          BTC: {
+            price: snapshot.price,
+            change24h: current.BTC?.change24h ?? 0,
+            volume24h: current.BTC?.volume24h ?? 0,
+          },
+        }));
+        setLastMessageAt(snapshot.timestamp);
         setConnected(true);
-      };
+      } catch {
+        // Ignore malformed publisher events; EventSource remains available for the next frame.
+      }
+    });
 
-      socket.onmessage = (event) => {
-        try {
-          const message = JSON.parse(String(event.data)) as MarketStreamMessage;
-          setLastMessageAt(typeof message.timestamp === 'number' ? message.timestamp : Date.now());
-          if (message.type === 'connection') {
-            setConnected(message.connected);
-            return;
-          }
-          if (message.type === 'market-ticker' && message.prices) {
-            setPrices((current) => ({ ...current, ...message.prices }));
-            setConnected(true);
-          }
-        } catch {
-          // Ignore malformed frames; the next valid exchange tick will recover state.
-        }
-      };
-
-      socket.onerror = () => {
-        setConnected(false);
-        socket?.close();
-      };
-
-      socket.onclose = () => {
-        setConnected(false);
-        if (disposed) return;
-        retryTimer = window.setTimeout(connect, retryDelay.current);
-        retryDelay.current = Math.min(retryDelay.current * 2, 30_000);
-      };
-    };
-
-    connect();
-    return () => {
-      disposed = true;
-      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
-      socket?.close();
-    };
+    return () => source.close();
   }, []);
 
-  return { prices, connected, lastMessageAt };
+  return { prices, connected, lastMessageAt, btcSnapshot };
 }

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Buffer } from 'node:buffer';
+import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -20,6 +21,87 @@ app.use(express.json({
     (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   },
 }));
+
+// ---------- Single-source BTC feed fan-out (BTC worker -> dashboard SSE) ----------
+type BtcMarketSnapshot = {
+  eventId: string;
+  timestamp: number;
+  symbol: 'BTC';
+  price: number;
+  [key: string]: unknown;
+};
+
+const marketStreamClients = new Set<Response>();
+const seenMarketStreamEvents = new Map<string, number>();
+let latestBtcMarketSnapshot: BtcMarketSnapshot | null = null;
+
+function sendBtcMarketSnapshot(client: Response, snapshot: BtcMarketSnapshot): void {
+  client.write(`id: ${snapshot.eventId}\nevent: btc-market-snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+}
+
+app.post('/api/internal/market-snapshot', (req: Request, res: Response) => {
+  const expected = process.env.JARVIS_MARKET_STREAM_TOKEN?.trim() ?? '';
+  const supplied = String(req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!expected || expectedBytes.length !== suppliedBytes.length ||
+      !timingSafeEqual(expectedBytes, suppliedBytes)) {
+    res.status(401).json({ accepted: false, error: 'Unauthorized market-stream publisher.' });
+    return;
+  }
+
+  const body = req.body as Partial<BtcMarketSnapshot> | undefined;
+  const eventId = typeof body?.eventId === 'string' ? body.eventId.trim() : '';
+  const timestamp = Number(body?.timestamp);
+  const price = Number(body?.price);
+  if (!body || body.symbol !== 'BTC' || !eventId || eventId.length > 160 ||
+      !Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > 30_000 ||
+      !Number.isFinite(price) || price <= 0) {
+    res.status(400).json({ accepted: false, error: 'Invalid or stale BTC market snapshot.' });
+    return;
+  }
+
+  const now = Date.now();
+  for (const [id, receivedAt] of seenMarketStreamEvents) {
+    if (now - receivedAt > 10 * 60_000) seenMarketStreamEvents.delete(id);
+  }
+  if (seenMarketStreamEvents.has(eventId)) {
+    res.status(202).json({ accepted: false, duplicate: true });
+    return;
+  }
+
+  seenMarketStreamEvents.set(eventId, now);
+  const snapshot = { ...body, eventId, timestamp, symbol: 'BTC' as const, price } as BtcMarketSnapshot;
+  latestBtcMarketSnapshot = snapshot;
+  for (const client of marketStreamClients) {
+    try { sendBtcMarketSnapshot(client, snapshot); }
+    catch { marketStreamClients.delete(client); }
+  }
+  res.status(202).json({ accepted: true, eventId, subscribers: marketStreamClients.size });
+});
+
+app.get('/api/market/stream', (req: Request, res: Response) => {
+  res.status(200);
+  res.set({
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders();
+  marketStreamClients.add(res);
+  res.write(`event: connection\ndata: ${JSON.stringify({ connected: true, source: 'btc-safe-trader-v2', timestamp: Date.now() })}\n\n`);
+  if (latestBtcMarketSnapshot && Date.now() - latestBtcMarketSnapshot.timestamp <= 30_000) {
+    sendBtcMarketSnapshot(res, latestBtcMarketSnapshot);
+  }
+  const keepAlive = setInterval(() => {
+    if (!res.writableEnded) res.write(': keepalive\n\n');
+  }, 20_000);
+  res.on('close', () => {
+    clearInterval(keepAlive);
+    marketStreamClients.delete(res);
+  });
+});
 
 // Shared Gemini client (uses gemini-4-hydrogen with ThinkingLevel.HIGH)
 const ai = new GoogleGenAI({
@@ -207,7 +289,7 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
     url.searchParams.set('include_last_updated_at', 'true');
 
     const apiKey = process.env.COINGECKO_API_KEY?.trim();
-    const headers = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
+    const headers: Record<string, string> = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
     const data = (await fetchJsonWithTimeout(url.toString(), 6500, headers)) as CoinGeckoSimplePrice;
 
     const prices: MarketPricesPayload['prices'] = {};
@@ -475,6 +557,30 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
       !timeframe || !(JARVIS_ALERT_INTERVALS as readonly string[]).includes(timeframe)
     ) {
       res.status(200).json(discordReply('Choose a supported asset and either 5m or 15m.'));
+      return;
+    }
+
+    if (symbol === 'BTC') {
+      const snapshot = latestBtcMarketSnapshot;
+      const ageMs = snapshot ? Date.now() - snapshot.timestamp : Number.POSITIVE_INFINITY;
+      if (!snapshot || ageMs < -5_000 || ageMs > 15_000) {
+        res.status(200).json(discordReply('The shared BTC feed is not fresh (last update is older than 15 seconds). No call issued; the dashboard and bot are waiting for the same source feed.'));
+        return;
+      }
+      const analysis = snapshot.analysis && typeof snapshot.analysis === 'object'
+        ? snapshot.analysis as Record<string, unknown>
+        : {};
+      const view = analysis[timeframe] && typeof analysis[timeframe] === 'object'
+        ? analysis[timeframe] as Record<string, unknown>
+        : {};
+      const side = String(view.side ?? 'WAIT').toUpperCase();
+      const score = Number(view.score);
+      const rsi = Number(view.rsi);
+      const scoreText = Number.isFinite(score) ? `Chart checks: ${score}/5` : 'Chart checks: unavailable';
+      const rsiText = Number.isFinite(rsi) ? `RSI: ${rsi.toFixed(1)}` : 'RSI: unavailable';
+      res.status(200).json(discordReply(
+        `**Jarvis BTC ${timeframe} shared-feed snapshot**\nPrice: ${snapshot.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}\nDirection: ${side}\n${scoreText} · ${rsiText}\nSource: existing BTC scanner feed · age ${Math.max(0, Math.round(ageMs / 1000))}s\nMode: paper-only; this is not an order or a guaranteed prediction.`
+      ));
       return;
     }
 

@@ -154,6 +154,8 @@ interface ToastItem {
 
 export default function App() {
   const marketStream = useMarketStream();
+  const btcSnapshotRef = useRef(marketStream.btcSnapshot);
+  useEffect(() => { btcSnapshotRef.current = marketStream.btcSnapshot; }, [marketStream.btcSnapshot]);
   const [showWebsite, setShowWebsite] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -171,6 +173,30 @@ export default function App() {
     setPriceSource('binance');
     setLastUpdated(marketStream.lastMessageAt ?? Date.now());
   }, [marketStream.prices, marketStream.lastMessageAt]);
+
+  // The BTC worker is the single source of truth for BTC candles and order-book
+  // snapshots. Keep the dashboard's 5m and 15m views synchronized to that feed.
+  useEffect(() => {
+    const snapshot = marketStream.btcSnapshot;
+    if (!snapshot || Date.now() - snapshot.timestamp > 30_000 ||
+        Date.now() - snapshot.timestamp < -5_000) return;
+    if (Array.isArray(snapshot.candles5m) && snapshot.candles5m.length >= 5) {
+      setCandles5m(snapshot.candles5m);
+    }
+    if (Array.isArray(snapshot.candles15m) && snapshot.candles15m.length >= 5) {
+      setCandles15m(snapshot.candles15m);
+    }
+    const rawBids = snapshot.orderBook?.bids ?? [];
+    const rawAsks = snapshot.orderBook?.asks ?? [];
+    if (rawBids.length > 0 && rawAsks.length > 0) {
+      const parsedBook = analyzeOrderBook(rawBids, rawAsks);
+      setBids(parsedBook.bids);
+      setAsks(parsedBook.asks);
+      setBookMetrics(parsedBook.metrics);
+    }
+    setChartSource('binance');
+    setLastUpdated(snapshot.timestamp);
+  }, [marketStream.btcSnapshot]);
   const [candles5m, setCandles5m] = useState<Candle[]>([]);
   const [candles15m, setCandles15m] = useState<Candle[]>([]);
   const [bids, setBids] = useState<OrderBookLevel[]>([]);
@@ -410,7 +436,12 @@ export default function App() {
 
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
   const fetchPrices = useCallback(async () => {
-    const syms = TRACKED_MARKETS.map((m) => m.symbol).join(',');
+    const latestBtcSnapshot = btcSnapshotRef.current;
+    const btcIsFresh = Boolean(latestBtcSnapshot &&
+      Date.now() - latestBtcSnapshot.timestamp <= 15_000);
+    const syms = TRACKED_MARKETS
+      .filter((market) => !btcIsFresh || market.symbol !== 'BTC')
+      .map((m) => m.symbol).join(',');
     try {
       const res = await fetch(`/api/market/prices?symbols=${encodeURIComponent(syms)}`);
       const data = (await res.json()) as {
@@ -419,8 +450,8 @@ export default function App() {
         prices?: Record<string, MarketPrice>;
       };
       if (res.ok && data.prices && Object.keys(data.prices).length > 0) {
-        setPrices(data.prices);
-        setPriceSource(data.source);
+        setPrices((current) => ({ ...current, ...data.prices }));
+        setPriceSource(btcIsFresh ? 'binance' : data.source);
         setSecondarySource(data.secondarySource ?? null);
         setLastUpdated(Date.now());
         return data.prices;
@@ -448,44 +479,56 @@ export default function App() {
       let rawBids: Array<[number, number]> = [];
       let rawAsks: Array<[number, number]> = [];
 
-      try {
-        const [k5Res, k15Res, dRes] = await Promise.all([
-          fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=5m&limit=80`),
-          fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=15m&limit=80`),
-          fetch(`/api/market/depth?symbol=${encodeURIComponent(pair)}&limit=20`),
-        ]);
-        if (k5Res.ok) {
-          const k5 = (await k5Res.json()) as { source: FeedSource; candles?: Candle[] };
-          if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
-            next5 = k5.candles;
-            nextSource = k5.source;
+      const btcSnapshot = symbol === 'BTC' ? btcSnapshotRef.current : null;
+      const btcSnapshotFresh = Boolean(btcSnapshot &&
+        Date.now() - btcSnapshot.timestamp <= 15_000 &&
+        Date.now() - btcSnapshot.timestamp >= -5_000);
+      if (btcSnapshotFresh && btcSnapshot) {
+        next5 = Array.isArray(btcSnapshot.candles5m) ? btcSnapshot.candles5m : [];
+        next15 = Array.isArray(btcSnapshot.candles15m) ? btcSnapshot.candles15m : [];
+        rawBids = btcSnapshot.orderBook?.bids ?? [];
+        rawAsks = btcSnapshot.orderBook?.asks ?? [];
+        nextSource = 'binance';
+      } else {
+        try {
+          const [k5Res, k15Res, dRes] = await Promise.all([
+            fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=5m&limit=80`),
+            fetch(`/api/market/klines?symbol=${encodeURIComponent(pair)}&interval=15m&limit=80`),
+            fetch(`/api/market/depth?symbol=${encodeURIComponent(pair)}&limit=20`),
+          ]);
+          if (k5Res.ok) {
+            const k5 = (await k5Res.json()) as { source: FeedSource; candles?: Candle[] };
+            if (Array.isArray(k5.candles) && k5.candles.length >= 15) {
+              next5 = k5.candles;
+              nextSource = k5.source;
+            }
           }
-        }
-        if (k15Res.ok) {
-          const k15 = (await k15Res.json()) as { candles?: Candle[] };
-          if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
-            next15 = k15.candles;
+          if (k15Res.ok) {
+            const k15 = (await k15Res.json()) as { candles?: Candle[] };
+            if (Array.isArray(k15.candles) && k15.candles.length >= 15) {
+              next15 = k15.candles;
+            }
           }
-        }
-        if (dRes.ok) {
-          const d = (await dRes.json()) as {
-            bids?: Array<[number, number]>;
-            asks?: Array<[number, number]>;
-          };
-          if (Array.isArray(d.bids) && d.bids.length > 0) {
-            rawBids = d.bids;
-            rawAsks = d.asks ?? [];
+          if (dRes.ok) {
+            const d = (await dRes.json()) as {
+              bids?: Array<[number, number]>;
+              asks?: Array<[number, number]>;
+            };
+            if (Array.isArray(d.bids) && d.bids.length > 0) {
+              rawBids = d.bids;
+              rawAsks = d.asks ?? [];
+            }
           }
+        } catch {
+          // Use labeled fallback below
         }
-      } catch {
-        // Use labeled fallback below
       }
 
       if (next5.length < 15) {
         next5 = generateSimulatedCandles(symbol, '5m', 80);
         nextSource = 'simulated-replay';
       }
-      if (next15.length < 15) {
+      if (next15.length < 15 && !(btcSnapshotFresh && next15.length >= 5)) {
         next15 = generateSimulatedCandles(symbol, '15m', 80);
       }
       if (rawBids.length === 0) {
@@ -607,6 +650,45 @@ export default function App() {
 
   // ---------- Live Independent Coinbase Exchange Tape + Wall Persistence ----------
   const fetchCoinbaseFlow = useCallback(async (sym: string) => {
+    const snapshot = sym === 'BTC' ? btcSnapshotRef.current : null;
+    const feed = snapshot?.coinbase;
+    if (snapshot && feed && Date.now() - snapshot.timestamp <= 15_000) {
+      const buy = Number(feed.buy_notional);
+      const sell = Number(feed.sell_notional);
+      const total = (Number.isFinite(buy) ? buy : 0) + (Number.isFinite(sell) ? sell : 0);
+      const bookAge = Number(feed.book_age);
+      const tradeAge = Number(feed.trade_age);
+      const netFlow = Number(feed.net_flow_pct);
+      const persistentSide = String(feed.persistent_book_side ?? '');
+      const flowSupportsWall: CoinbaseFlowSnapshot['flowSupportsWall'] =
+        persistentSide === 'UP' && netFlow > 0 ? 'BID_CONFIRMED' :
+        persistentSide === 'DOWN' && netFlow < 0 ? 'ASK_CONFIRMED' : 'UNCONFIRMED';
+      const spreadPct = Number(feed.spread_pct);
+      setCoinbaseFlow({
+        available: Boolean(feed.available && feed.fresh),
+        symbol: 'BTC',
+        product: typeof feed.product === 'string' ? feed.product : 'BTC-USD',
+        timestamp: snapshot.timestamp,
+        freshnessSec: Number.isFinite(bookAge) && Number.isFinite(tradeAge)
+          ? Math.max(bookAge, tradeAge)
+          : Number.isFinite(bookAge) ? bookAge : Number.isFinite(tradeAge) ? tradeAge : undefined,
+        bestBid: Number.isFinite(Number(feed.bid)) ? Number(feed.bid) : undefined,
+        bestAsk: Number.isFinite(Number(feed.ask)) ? Number(feed.ask) : undefined,
+        spreadBps: Number.isFinite(spreadPct) ? spreadPct * 100 : undefined,
+        takerBuyUsd: Number.isFinite(buy) ? buy : undefined,
+        takerSellUsd: Number.isFinite(sell) ? sell : undefined,
+        tradeBuyPct: total > 0 ? ((Number.isFinite(buy) ? buy : 0) / total) * 100 : undefined,
+        takerBuyCount: Number.isFinite(Number(feed.taker_buy_count)) ? Number(feed.taker_buy_count) : undefined,
+        takerSellCount: Number.isFinite(Number(feed.taker_sell_count)) ? Number(feed.taker_sell_count) : undefined,
+        top3BidUsd: Number.isFinite(Number(feed.top3_bid_usd)) ? Number(feed.top3_bid_usd) : undefined,
+        top3AskUsd: Number.isFinite(Number(feed.top3_ask_usd)) ? Number(feed.top3_ask_usd) : undefined,
+        top3Imbalance: Number.isFinite(Number(feed.top3_imbalance)) ? Number(feed.top3_imbalance) : undefined,
+        flowSupportsWall,
+        reason: typeof feed.reason === 'string' ? feed.reason : 'Shared BTC feed snapshot',
+      });
+      return;
+    }
+
     try {
       const res = await fetch(`/api/market/coinbase?symbol=${encodeURIComponent(sym)}`);
       if (!res.ok) return;
