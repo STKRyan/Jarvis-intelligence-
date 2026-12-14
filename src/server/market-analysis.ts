@@ -100,6 +100,14 @@ export function analyzeOhlcv(candles: OhlcvCandle[], symbol: string, timeframe: 
   const sma20 = sma(closes, 20);
   const ema20 = ema(closes, 20);
   const volumeSma = sma(volumes, 20);
+  let cumulativePriceVolume = 0;
+  let cumulativeVolume = 0;
+  const vwap: Array<number | null> = candles.map((candle) => {
+    const typicalPrice = (candle.high + candle.low + candle.close) / 3;
+    cumulativePriceVolume += typicalPrice * candle.volume;
+    cumulativeVolume += candle.volume;
+    return cumulativeVolume > 0 ? cumulativePriceVolume / cumulativeVolume : null;
+  });
   const last = candles[candles.length - 1];
   const latestRsi = rsiValues.at(-1) ?? null;
   const latestConnors = connors.at(-1) ?? null;
@@ -138,10 +146,11 @@ export function analyzeOhlcv(candles: OhlcvCandle[], symbol: string, timeframe: 
   const currentVolume = last.volume;
   return {
     symbol, timeframe, timestamp: last.time, price: last.close, session,
-    indicators: { rsi: rsiValues, connorsRsi: connors, sma20, ema20, volumeSma },
+    indicators: { rsi: rsiValues, connorsRsi: connors, sma20, ema20, volumeSma, vwap },
     latest: {
       rsi: latestRsi, connorsRsi: latestConnors, sma20: latestSma, ema20: latestEma,
       volumeSma: latestVolumeSma,
+      vwap: vwap.at(-1) ?? null,
       relativeVolume: latestVolumeSma && latestVolumeSma > 0 ? currentVolume / latestVolumeSma : null,
     },
     structure: { supports, resistances, pivots },
@@ -163,5 +172,6 @@ export function toChartDatasets(candles: OhlcvCandle[], analysis: ReturnType<typ
     series('EMA 20', analysis.indicators.ema20, '#38bdf8'),
     series('RSI 14', analysis.indicators.rsi, '#a78bfa', 'rsi'),
     series('Connors RSI', analysis.indicators.connorsRsi, '#f472b6', 'rsi'),
+    series('VWAP', analysis.indicators.vwap, '#8b5cf6'),
   ];
 }
