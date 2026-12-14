@@ -1,8 +1,15 @@
+import { Readable } from 'node:stream';
 import { Client, GatewayIntentBits } from 'discord.js';
 import {
+  AudioPlayerStatus,
+  createAudioPlayer,
+  createAudioResource,
   entersState,
+  generateDependencyReport,
   getVoiceConnection,
   joinVoiceChannel,
+  NoSubscriberBehavior,
+  StreamType,
   VoiceConnectionStatus,
 } from '@discordjs/voice';
 
@@ -10,6 +17,8 @@ const JARVIS_APPLICATION_ID = '1581413296446378006';
 const JARVIS_VOICE_CHANNEL_ID = '1575642619349041244';
 const READY_TIMEOUT_MS = 20_000;
 const CONNECT_TIMEOUT_MS = 15_000;
+const TEST_TONE_SAMPLE_RATE = 48_000;
+const TEST_TONE_DURATION_MS = 1_200;
 
 const voiceClient = new Client({
   intents: [
@@ -25,7 +34,21 @@ const clientReady = new Promise<void>((resolve) => {
 });
 voiceClient.once('ready', () => {
   console.info(`[discord-voice] Jarvis Gateway online as ${voiceClient.user?.tag ?? 'unknown'}.`);
+  console.info('[discord-voice] Audio dependency report:', generateDependencyReport());
   resolveClientReady();
+});
+voiceClient.on('voiceStateUpdate', (oldState, newState) => {
+  if (newState.id !== voiceClient.user?.id) return;
+  console.info('[discord-voice] Gateway voice-state handshake:', {
+    guildId: newState.guild.id,
+    channelId: newState.channelId,
+    sessionChanged: oldState.sessionId !== newState.sessionId,
+    selfMute: newState.selfMute,
+    selfDeaf: newState.selfDeaf,
+  });
+});
+voiceClient.on('error', (error) => {
+  console.error('[discord-voice] Gateway client error:', error.message);
 });
 
 export function startJarvisVoiceGateway(): void {
@@ -61,6 +84,22 @@ async function waitForGatewayReady(): Promise<void> {
   }
 }
 
+function attachConnectionDiagnostics(guildId: string, connection: ReturnType<typeof joinVoiceChannel>): void {
+  connection.on('stateChange', (oldState, newState) => {
+    console.info('[discord-voice] Connection state:', {
+      guildId,
+      from: oldState.status,
+      to: newState.status,
+    });
+  });
+  connection.on('debug', (message) => {
+    console.debug('[discord-voice] Transport debug:', message);
+  });
+  connection.on('error', (error) => {
+    console.error('[discord-voice] Connection error:', { guildId, message: error.message });
+  });
+}
+
 export async function connectJarvisVoice(guildId: string): Promise<void> {
   if (!/^\d{17,20}$/.test(guildId)) {
     throw new Error('Discord did not provide a valid server ID for this /join request.');
@@ -75,23 +114,123 @@ export async function connectJarvisVoice(guildId: string): Promise<void> {
   }
 
   const existing = getVoiceConnection(guild.id);
-  if (existing?.state.status === VoiceConnectionStatus.Ready) return;
+  if (existing?.state.status === VoiceConnectionStatus.Ready) {
+    console.info('[discord-voice] Reusing existing Ready connection:', { guildId, channelId: JARVIS_VOICE_CHANNEL_ID });
+    return;
+  }
   existing?.destroy();
 
   const connection = joinVoiceChannel({
     channelId: JARVIS_VOICE_CHANNEL_ID,
     guildId: guild.id,
     adapterCreator: guild.voiceAdapterCreator,
+    // Self-deaf only suppresses incoming audio; it does not block outbound audio.
     selfDeaf: true,
     selfMute: false,
   });
+  attachConnectionDiagnostics(guild.id, connection);
 
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, CONNECT_TIMEOUT_MS);
-    console.info(`[discord-voice] Connected to locked voice channel ${JARVIS_VOICE_CHANNEL_ID} in guild ${guild.id}.`);
+    console.info('[discord-voice] Voice connection Ready:', {
+      guildId: guild.id,
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      connectionStatus: connection.state.status,
+    });
   } catch (error) {
     connection.destroy();
     const reason = error instanceof Error ? error.message : 'Unknown voice connection error.';
+    console.error('[discord-voice] Voice handshake did not reach Ready:', {
+      guildId: guild.id,
+      channelId: JARVIS_VOICE_CHANNEL_ID,
+      lastConnectionState: connection.state.status,
+      reason,
+    });
     throw new Error(`Jarvis could not establish the voice connection: ${reason}`);
+  }
+}
+
+function createLowVolumeTestTone(): Buffer {
+  const frameCount = Math.floor(TEST_TONE_SAMPLE_RATE * TEST_TONE_DURATION_MS / 1000);
+  const pcm = Buffer.alloc(frameCount * 2 * 2);
+  const amplitude = 0.12 * 0x7fff;
+  const frequencyHz = 440;
+
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    const envelope = Math.min(1, frame / 2_400, (frameCount - frame) / 2_400);
+    const sample = Math.round(Math.sin(2 * Math.PI * frequencyHz * frame / TEST_TONE_SAMPLE_RATE) * amplitude * Math.max(0, envelope));
+    pcm.writeInt16LE(sample, frame * 4);
+    pcm.writeInt16LE(sample, frame * 4 + 2);
+  }
+  return pcm;
+}
+
+/**
+ * Plays a short, low-volume synthetic tone through the existing locked voice
+ * connection. This isolates Discord output from the speech-generation path.
+ */
+export async function playJarvisVoiceTestTone(guildId: string): Promise<void> {
+  const connection = getVoiceConnection(guildId);
+  if (!connection || connection.state.status !== VoiceConnectionStatus.Ready) {
+    throw new Error('Jarvis is not Ready in voice. Run /join first.');
+  }
+
+  const player = createAudioPlayer({
+    behaviors: { noSubscriber: NoSubscriberBehavior.Stop },
+  });
+  player.on('stateChange', (oldState, newState) => {
+    console.info('[discord-voice] Audio player state:', {
+      guildId,
+      from: oldState.status,
+      to: newState.status,
+    });
+  });
+  player.on('debug', (message) => {
+    console.debug('[discord-voice] Audio player debug:', message);
+  });
+  player.on('error', (error) => {
+    console.error('[discord-voice] Audio player error:', {
+      guildId,
+      message: error.message,
+      resourceMetadata: error.resource.metadata,
+    });
+  });
+
+  const pcm = createLowVolumeTestTone();
+  const resource = createAudioResource(Readable.from([pcm]), {
+    inputType: StreamType.Raw,
+    metadata: { purpose: 'voice-diagnostic-test-tone', sampleRate: TEST_TONE_SAMPLE_RATE },
+  });
+  resource.playStream.on('error', (error) => {
+    console.error('[discord-voice] Audio resource stream error:', { guildId, message: error.message });
+  });
+
+  const subscription = connection.subscribe(player);
+  if (!subscription) {
+    throw new Error('Audio player could not subscribe to the existing voice connection.');
+  }
+
+  console.info('[discord-voice] Test tone queued:', {
+    guildId,
+    channelId: JARVIS_VOICE_CHANNEL_ID,
+    connectionStatus: connection.state.status,
+    subscriptionCreated: true,
+    pcmBytes: pcm.byteLength,
+    sampleRate: TEST_TONE_SAMPLE_RATE,
+    durationMs: TEST_TONE_DURATION_MS,
+  });
+
+  try {
+    player.play(resource);
+    await entersState(player, AudioPlayerStatus.Playing, 5_000);
+    console.info('[discord-voice] Test tone is Playing; outbound audio pipeline accepted PCM frames.');
+    await entersState(player, AudioPlayerStatus.Idle, 5_000);
+    console.info('[discord-voice] Test tone completed; player returned to Idle.');
+  } catch (error) {
+    player.stop(true);
+    const reason = error instanceof Error ? error.message : 'Unknown audio playback error.';
+    throw new Error(`Discord test audio did not complete: ${reason}`);
+  } finally {
+    player.stop(true);
   }
 }
