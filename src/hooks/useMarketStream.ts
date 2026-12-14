@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CoinbaseFlowSnapshot, Candle, MarketInterval, MarketPrice } from '../types/jarvis';
+import type { CoinbaseFlowSnapshot, Candle, MarketPrice } from '../types/jarvis';
 
 export interface MarketStreamSnapshot {
   asset: string;
@@ -8,7 +8,7 @@ export interface MarketStreamSnapshot {
   price: number;
   exchange: Record<string, unknown>;
   coinbase: Record<string, unknown> & Partial<CoinbaseFlowSnapshot>;
-  timeframes: Record<MarketInterval, { candles: Candle[]; analysis: any; chartDatasets: unknown[] }>;
+  timeframes: Record<'5m' | '15m', { candles: Candle[]; analysis: any; chartDatasets: unknown[] }>;
   discordEmbeds: Array<Record<string, unknown>>;
 }
 
