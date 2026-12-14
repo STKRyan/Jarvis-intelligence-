@@ -50,7 +50,7 @@ function makeDiscordEmbed(snapshot: Omit<EnrichedMarketSnapshot, 'discordEmbeds'
   const field = (name: string, value: string, inline = true) => ({ name, value: value.slice(0, 1024), inline });
   return {
     title: `JARVIS MARKET CHART · ${snapshot.asset}`,
-    description: `Spot $${money(snapshot.price)} · Source: ${snapshot.source} · Updated <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
+    description: `Spot ${money(snapshot.price)} · 24h ${Number((snapshot.exchange as any).change24h ?? 0) >= 0 ? '+' : ''}${Number((snapshot.exchange as any).change24h ?? 0).toFixed(2)}% · Source: ${snapshot.source} · Updated <t:${Math.floor(snapshot.timestamp / 1000)}:R>`,
     color: 0x38bdf8,
     fields: [
       field('5m RSI / Connors', `${five.rsi?.toFixed(1) ?? 'warming'} / ${five.connorsRsi?.toFixed(1) ?? 'warming'}`),
