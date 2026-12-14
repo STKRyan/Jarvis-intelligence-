@@ -4,7 +4,7 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { discordInteractionResponse, verifyDiscordInteractionSignature } from './discord-signature.ts';
+import { discordInteractionResponse, isDiscordStatusCommand, verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -305,7 +305,7 @@ app.post('/api/interactions', (req: Request, res: Response) => {
   }
 
   // Discord application command: /status
-  if (req.body?.type === 2 && req.body?.data?.name === 'status') {
+  if (isDiscordStatusCommand(req.body)) {
     return res.status(200).json({
       type: 4,
       data: {
