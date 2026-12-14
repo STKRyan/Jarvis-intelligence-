@@ -184,7 +184,7 @@ app.get('/api/market/klines', (req: Request, res: Response) => {
   const limit = 140;
   const snapshot = marketDataHub.getSnapshot(symbol);
   const candles = snapshot?.timeframes[interval].candles ?? [];
-  if (candles.length < 2) {
+  if (!snapshot || candles.length < 2) {
     res.status(503).json({ source: 'unavailable', symbol, interval, timestamp: Date.now(), candles: [] });
     return;
   }
@@ -399,7 +399,7 @@ app.get('/api/market/prices', async (req: Request, res: Response) => {
     url.searchParams.set('include_last_updated_at', 'true');
 
     const apiKey = process.env.COINGECKO_API_KEY?.trim();
-    const headers = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
+    const headers: Record<string, string> = apiKey ? { 'x-cg-demo-api-key': apiKey } : {};
     const data = (await fetchJsonWithTimeout(url.toString(), 6500, headers)) as CoinGeckoSimplePrice;
 
     const prices: MarketPricesPayload['prices'] = {};
