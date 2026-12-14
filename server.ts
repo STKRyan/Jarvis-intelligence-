@@ -180,7 +180,8 @@ app.get('/api/market/prices', (req: Request, res: Response) => {
 app.get('/api/market/klines', (req: Request, res: Response) => {
   const symbol = String(req.query.symbol ?? 'BTCUSDT').toUpperCase().replace(/USDT$/, '').replace(/[^A-Z0-9]/g, '');
   const interval = String(req.query.interval ?? '5m') === '15m' ? '15m' : '5m';
-  const limit = Math.min(Math.max(Number(req.query.limit) || 80, 20), 140);
+  // Keep the full 140-bar window aligned with server-computed indicator arrays.
+  const limit = 140;
   const snapshot = marketDataHub.getSnapshot(symbol);
   const candles = snapshot?.timeframes[interval].candles ?? [];
   if (candles.length < 2) {
