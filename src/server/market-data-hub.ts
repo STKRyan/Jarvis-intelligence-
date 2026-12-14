@@ -122,6 +122,8 @@ export class MarketDataHub extends EventEmitter {
   private refreshBusy = false;
   private auxiliaryLast = new Map<string, number>();
   private auxiliaryInflight = new Map<string, Promise<EnrichedMarketSnapshot | null>>();
+  private assetErrorLogAt = new Map<string, number>();
+  private warmupLogAt = 0;
 
   start(intervalMs = 10_000) {
     if (this.timer) return;
@@ -178,12 +180,17 @@ export class MarketDataHub extends EventEmitter {
             exchange, coinbase: previous?.coinbase ?? coinbaseUnavailable(asset, 'Waiting for active-symbol Coinbase refresh.'),
           });
         } catch (error) {
-          console.warn(`[market-data] ${asset} refresh failed:`, error instanceof Error ? error.message : 'unknown error');
+          const now = Date.now();
+          if (now - (this.assetErrorLogAt.get(asset) ?? 0) > 60_000) {
+            console.warn(`[market-data] ${asset} refresh failed:`, error instanceof Error ? error.message : 'unknown error');
+            this.assetErrorLogAt.set(asset, now);
+          }
           return null;
         }
       }));
-      if (results.every((item) => item === null) && this.snapshots.size === 0) {
+      if (results.every((item) => item === null) && this.snapshots.size === 0 && Date.now() - this.warmupLogAt > 60_000) {
         console.warn('[market-data] Waiting for Binance public market-data endpoints.');
+        this.warmupLogAt = Date.now();
       }
     } finally {
       this.refreshBusy = false;
