@@ -1510,41 +1510,29 @@ export default function App() {
                 <p className="text-sm font-bold text-white">{formatCountdown(timer15m.secondsLeft)}</p>
               </button>
             </div>
-            <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
+            <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+              {([
+                { title: '01 / LIVE TERMINAL', ids: ['overview','terminal','live5m','live15m','kings5c','schedule','arena','council','bible','bot'] },
+                { title: '02 / CENTRAL INTELLIGENCE', ids: ['core'] },
+                { title: '03 / ACCOUNT & SYSTEM', ids: ['portfolio','alerts','review','architect','chat'] },
+              ] as const).map((group) => (
+                <section key={group.title} className="space-y-1">
+                  <h3 className="px-3 pb-1 text-[9px] font-bold tracking-[.2em] text-slate-600">{group.title}</h3>
+                  {NAV_ITEMS.filter((item) => (group.ids as readonly string[]).includes(item.id)).map((item) => {
+                    const Icon = item.icon;
+                    return <button key={item.id} type="button" onClick={() => {
                       setActiveTab(item.id);
                       if (item.id === 'live5m') setTimeframe('5m');
                       if (item.id === 'live15m') setTimeframe('15m');
                       setMobileNavOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
-                      activeTab === item.id
-                        ? 'bg-[#FF2A4D]/[0.16] text-[#FF5C77]'
-                        : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  setShowWebsite(true);
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#FF5C77] hover:bg-white/[0.05]"
-              >
-                <Globe className="h-4 w-4" />
-                <span>Public Website</span>
-              </button>
+                    }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                      activeTab === item.id ? 'bg-[#FF2A4D]/[0.16] text-[#FF5C77] shadow-[inset_0_0_0_1px_rgba(255,42,77,.25)]' : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                    }`}>
+                      <Icon className="h-4 w-4" /><span>{item.label}</span>
+                    </button>;
+                  })}
+                </section>
+              ))}
             </nav>
           </aside>
         </div>
@@ -2090,6 +2078,8 @@ export default function App() {
                     atrPct={activeTech.atrPct}
                     structure={activeTech.structure}
                     regime={activeTech.regime}
+                    activeEvent={anomalies.find((a) => a.symbol === activeSymbol && (a.severity === 'critical' || a.type === 'RUG_RISK' || a.type === 'SWEEP_HIGH' || a.type === 'SWEEP_LOW')) ?? null}
+                    activeSetup={activeKings.setupType}
                   />
                 </div>
                 <div className="lg:col-span-4 min-h-[430px]">

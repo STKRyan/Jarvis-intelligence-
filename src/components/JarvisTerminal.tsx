@@ -1,5 +1,6 @@
 import React from 'react';
 import type {
+  AnomalyAlert,
   Candle,
   FeedSource,
   KingsFiveCandleAnalysis,
@@ -19,6 +20,8 @@ interface JarvisTerminalProps {
   atrPct: number;
   structure: string;
   regime: string;
+  activeEvent?: AnomalyAlert | null;
+  activeSetup?: 'SNIPE' | 'SCALP' | 'NONE';
 }
 
 /**
@@ -40,6 +43,8 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
   atrPct,
   structure,
   regime,
+  activeEvent = null,
+  activeSetup = 'NONE',
 }) => {
   const sourceLabel: Record<FeedSource, string> = {
     binance: 'BINANCE',
@@ -53,7 +58,13 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
   const live = feedConnected && feedSource !== 'simulated-replay' && feedSource !== 'loading';
 
   return (
-    <section className="flex h-full min-h-[430px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F172A] text-white">
+    <section className="relative flex h-full min-h-[430px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F172A]/85 text-white backdrop-blur-md">
+      {activeEvent && <div aria-live="polite" className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${activeEvent.type === 'RUG_RISK' ? 'bg-[radial-gradient(ellipse_at_50%_100%,rgba(239,68,68,.28),transparent_60%)]' : 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(220,38,38,.18),transparent_62%)]'}`}>
+        <div className="absolute -right-12 -top-12 h-56 w-56 rounded-full border border-rose-300/10 animate-ping" />
+        <div className="absolute inset-x-0 top-3 text-center text-[10px] font-black tracking-[.35em] text-rose-200/80">{activeEvent.title.toUpperCase()}</div>
+      </div>}
+      {!activeEvent && activeSetup !== 'NONE' && <div aria-live="polite" className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(34,211,238,.13),transparent_55%)]"><div className="absolute right-4 top-3 rounded-full border border-cyan-200/20 bg-slate-950/50 px-3 py-1 text-[9px] font-bold tracking-[.25em] text-cyan-100">{activeSetup} SETUP</div></div>}
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
       <header className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
         <div className="flex items-center gap-3">
           <span className="text-sm font-bold tracking-[0.16em] text-slate-100">
@@ -101,6 +112,7 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
           <p className="mt-1 truncate text-slate-200" title={regime}>{regime}</p>
         </div>
       </footer>
+      </div>
     </section>
   );
 };
