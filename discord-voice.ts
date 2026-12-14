@@ -71,7 +71,10 @@ function attachAudioReceiver(guildId: string): void {
       chunks.push(Buffer.from(chunk));
       totalBytes += chunk.length;
     });
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       activeReceivers.delete(key);
       if (!incomingAudioHandler || totalBytes < 48_000 * 2 * 0.4) return;
       const pcm16k = downsample48kStereoTo16kMono(Buffer.concat(chunks));
@@ -122,6 +125,7 @@ function wavTo48kStereoPcm(wav: Buffer): Buffer {
     throw new Error('Discord voice playback currently requires 16-bit PCM WAV audio.');
   }
   const sourceFrames = Math.floor(dataLength / (channels * 2));
+  if (sourceFrames < 1) throw new Error('Voice generator returned an empty audio payload.');
   const outputFrames = Math.max(1, Math.floor(sourceFrames * 48_000 / sampleRate));
   const output = Buffer.alloc(outputFrames * 4);
   const sample = (frame: number, channel: number) => {
