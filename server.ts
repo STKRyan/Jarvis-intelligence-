@@ -41,7 +41,7 @@ function sendBtcMarketSnapshot(client: Response, snapshot: BtcMarketSnapshot): v
 
 app.post('/api/internal/market-snapshot', (req: Request, res: Response) => {
   const expected = process.env.JARVIS_MARKET_STREAM_TOKEN?.trim() ?? '';
-  const supplied = String(req.header('authorization') ?? '').replace(/^Bearer\\s+/i, '');
+  const supplied = String(req.header('authorization') ?? '').replace(/^Bearer\s+/i, '');
   const expectedBytes = Buffer.from(expected);
   const suppliedBytes = Buffer.from(supplied);
   if (!expected || expectedBytes.length !== suppliedBytes.length ||
@@ -95,9 +95,9 @@ app.get('/api/market/stream', (req: Request, res: Response) => {
     sendBtcMarketSnapshot(res, latestBtcMarketSnapshot);
   }
   const keepAlive = setInterval(() => {
-    if (!res.writableEnded) res.write(': keepalive\\n\\n');
+    if (!res.writableEnded) res.write(': keepalive\n\n');
   }, 20_000);
-  req.on('close', () => {
+  res.on('close', () => {
     clearInterval(keepAlive);
     marketStreamClients.delete(res);
   });
