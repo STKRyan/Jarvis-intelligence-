@@ -101,7 +101,7 @@ function attachConnectionDiagnostics(guildId: string, connection: ReturnType<typ
 }
 
 export async function connectJarvisVoice(guildId: string): Promise<void> {
-  if (!/^\\d{17,20}$/.test(guildId)) {
+  if (!/^\d{17,20}$/.test(guildId)) {
     throw new Error('Discord did not provide a valid server ID for this /join request.');
   }
 
