@@ -8,6 +8,7 @@ interface CandlestickChartProps {
   symbol: string;
   interval: string;
   height?: number;
+  analysis?: any;
 }
 
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
@@ -16,6 +17,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   symbol,
   interval,
   height = 380,
+  analysis,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -183,6 +185,48 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         : 'rgba(239, 68, 68, 0.18)';
       ctx.fillRect(xCenter - bodyW / 2, volBaseY - vh, bodyW, vh);
     });
+
+    // Canonical analysis overlays: SMA 20, EMA 20 and cumulative VWAP.
+    const visibleStartIndex = candles.length - count;
+    const drawIndicatorLine = (values: Array<number | null> | undefined, color: string, dash: number[] = []) => {
+      if (!Array.isArray(values)) return;
+      const visibleValues = values.slice(visibleStartIndex, visibleStartIndex + count);
+      let started = false;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      visibleValues.forEach((value, i) => {
+        if (value === null || value === undefined || !Number.isFinite(value)) {
+          started = false;
+          return;
+        }
+        const x = padLeft + i * stepX + stepX / 2;
+        const y = priceToY(value);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawIndicatorLine(analysis?.indicators?.sma20, '#F59E0B');
+    drawIndicatorLine(analysis?.indicators?.ema20, '#38BDF8', [4, 3]);
+    drawIndicatorLine(analysis?.indicators?.vwap, '#A78BFA', [2, 3]);
+
+    // Overlay legend
+    ctx.font = '9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillText('SMA20', padLeft + 6, padTop + 12);
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillText('EMA20', padLeft + 56, padTop + 12);
+    ctx.fillStyle = '#A78BFA';
+    ctx.fillText('VWAP', padLeft + 106, padTop + 12);
 
     // Latest price tag on right axis
     const last = visible[visible.length - 1];
