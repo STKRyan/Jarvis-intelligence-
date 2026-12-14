@@ -24,8 +24,6 @@ test('canonical market hub computes analysis once and emits a dashboard snapshot
   let emitted: any = null;
   hub.once('snapshot', (snapshot) => { emitted = snapshot; });
   const snapshot = hub.ingest({
-    event_type: 'market_data_snapshot',
-    schema_version: 1,
     asset: 'BTC',
     timestamp: Date.now(),
     source: 'btc-safe-trader-v2/binance-live-tape',
