@@ -9,7 +9,13 @@ import { MarketDataHub } from './src/server/market-data-hub.ts';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import { connectJarvisVoice, playJarvisVoiceTestTone, startJarvisVoiceGateway } from './discord-voice.ts';
+import {
+  connectJarvisVoice,
+  playJarvisVoiceAudio,
+  playJarvisVoiceTestTone,
+  setIncomingAudioHandler,
+  startJarvisVoiceGateway,
+} from './discord-voice.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

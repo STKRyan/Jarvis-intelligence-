@@ -1,11 +1,11 @@
 import { Readable } from 'node:stream';
 import { Client, GatewayIntentBits } from 'discord.js';
-import { Readable } from 'node:stream';
 import prism from 'prism-media';
 import {
   AudioPlayerStatus,
   createAudioPlayer,
   createAudioResource,
+  EndBehaviorType,
   entersState,
   generateDependencyReport,
   getVoiceConnection,
@@ -31,6 +31,89 @@ const voiceClient = new Client({
 
 let loginStarted = false;
 const voiceConnectInFlight = new Map<string, Promise<void>>();
+type IncomingAudioHandler = (input: { guildId: string; userId: string; pcm16k: Buffer }) => Promise<void> | void;
+let incomingAudioHandler: IncomingAudioHandler | null = null;
+const activeReceivers = new Set<string>();
+const attachedReceiverGuilds = new Set<string>();
+
+export function setIncomingAudioHandler(handler: IncomingAudioHandler): void {
+  incomingAudioHandler = handler;
+}
+
+function downsample48kStereoTo16kMono(pcm: Buffer): Buffer {
+  const frames = Math.floor(pcm.length / 4);
+  const output = Buffer.alloc(Math.floor(frames / 3) * 2);
+  let out = 0;
+  for (let frame = 0; frame + 2 < frames; frame += 3) {
+    let total = 0;
+    for (let offset = 0; offset < 3; offset += 1) {
+      const at = (frame + offset) * 4;
+      total += pcm.readInt16LE(at) + pcm.readInt16LE(at + 2);
+    }
+    output.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(total / 6))), out);
+    out += 2;
+  }
+  return output;
+}
+
+function attachAudioReceiver(guildId: string): void {
+  if (attachedReceiverGuilds.has(guildId)) return;
+  const connection = getVoiceConnection(guildId);
+  if (!connection) return;
+  attachedReceiverGuilds.add(guildId);
+  const receiver = connection.receiver;
+  receiver.speaking.on('start', (userId) => {
+    if (userId === voiceClient.user?.id) return;
+    const key = `${guildId}:${userId}`;
+    if (activeReceivers.has(key)) return;
+    activeReceivers.add(key);
+    const opus = receiver.subscribe(userId, {
+      end: { behavior: EndBehaviorType.AfterSilence, duration: 900 },
+    });
+    const decoder = new prism.opus.Decoder({ rate: 48_000, channels: 2, frameSize: 960 });
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    opus.pipe(decoder);
+    decoder.on('data', (chunk: Buffer) => {
+      if (totalBytes >= 48_000 * 2 * 12) return;
+      chunks.push(Buffer.from(chunk));
+      totalBytes += chunk.length;
+    });
+    const finish = () => {
+      activeReceivers.delete(key);
+      if (!incomingAudioHandler || totalBytes < 48_000 * 2 * 0.4) return;
+      const pcm16k = downsample48kStereoTo16kMono(Buffer.concat(chunks));
+      Promise.resolve(incomingAudioHandler({ guildId, userId, pcm16k })).catch((error: unknown) => {
+        console.error('[discord-voice] Incoming audio processing failed:', error instanceof Error ? error.message : 'unknown error');
+      });
+    };
+    decoder.once('end', finish);
+    decoder.once('error', (error: Error) => {
+      console.warn('[discord-voice] Opus decoder error:', error.message);
+      finish();
+    });
+    opus.once('error', (error: Error) => {
+      console.warn('[discord-voice] Incoming Opus stream error:', error.message);
+      finish();
+    });
+  });
+}
+
+export async function playJarvisVoiceAudio(guildId: string, wav: Buffer): Promise<void> {
+  const connection = getVoiceConnection(guildId);
+  if (!connection || connection.state.status !== VoiceConnectionStatus.Ready) {
+    throw new Error('Jarvis is not connected to a ready Discord voice channel.');
+  }
+  const player = createAudioPlayer();
+  connection.subscribe(player);
+  const resource = createAudioResource(Readable.from([wav]), { inputType: StreamType.Arbitrary });
+  player.play(resource);
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Discord voice playback timed out.')), 30_000);
+    player.once(AudioPlayerStatus.Idle, () => { clearTimeout(timeout); resolve(); });
+    player.once('error', (error) => { clearTimeout(timeout); reject(error); });
+  });
+}
 let resolveClientReady!: () => void;
 const clientReady = new Promise<void>((resolve) => {
   resolveClientReady = resolve;
@@ -104,7 +187,7 @@ function attachConnectionDiagnostics(guildId: string, connection: ReturnType<typ
 }
 
 export async function connectJarvisVoice(guildId: string): Promise<void> {
-  if (!/^\\d{17,20}$/.test(guildId)) {
+  if (!/^\d{17,20}$/.test(guildId)) {
     throw new Error('Discord did not provide a valid server ID for this /join request.');
   }
 
@@ -148,7 +231,7 @@ async function connectJarvisVoiceOnce(guildId: string): Promise<void> {
       channelId: JARVIS_VOICE_CHANNEL_ID,
       guildId: guild.id,
       adapterCreator: guild.voiceAdapterCreator,
-      selfDeaf: true,
+      selfDeaf: false,
       selfMute: false,
     });
     attachConnectionDiagnostics(guild.id, connection);
@@ -161,6 +244,7 @@ async function connectJarvisVoiceOnce(guildId: string): Promise<void> {
 
   try {
     await entersState(connection, VoiceConnectionStatus.Ready, CONNECT_TIMEOUT_MS);
+    attachAudioReceiver(guild.id);
     console.info('[discord-voice] Voice connection Ready:', {
       guildId: guild.id,
       channelId: JARVIS_VOICE_CHANNEL_ID,
