@@ -336,6 +336,7 @@ export default function App() {
   const timer15m = useMemo(() => getRoundCountdown('15m', nowMs), [nowMs]);
 
   const activeCandles = timeframe === '15m' ? candles15m : candles5m;
+  const activeServerAnalysis = marketStream.snapshots[activeSymbol]?.timeframes[timeframe === '15m' ? '15m' : '5m']?.analysis;
   const activeTrades = timeframe === '15m' ? trades15m : trades5m;
   const activeSkips = timeframe === '15m' ? skips15m : skips5m;
   const activeCash = timeframe === '15m' ? cash15m : cash5m;
@@ -1900,6 +1901,7 @@ export default function App() {
                   </div>
                   <CandlestickChart
                     candles={activeCandles}
+                    analysis={activeServerAnalysis}
                     fiveCandle={activeKings}
                     symbol={activeSymbol}
                     interval={timeframe}
