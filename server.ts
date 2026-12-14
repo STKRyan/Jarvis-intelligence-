@@ -322,7 +322,17 @@ async function publishMarketDiscordBoard() {
     const response = marketDiscordMessageId
       ? await fetch(`${url}/messages/${marketDiscordMessageId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) })
       : await fetch(`${url}?wait=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000) });
-    if (!response.ok) throw new Error(`Discord webhook HTTP ${response.status}`);
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => ({})) as { retry_after?: number };
+      if (response.status === 429) {
+        const rawRetry = errorBody.retry_after ?? response.headers.get('retry-after');
+        const retrySeconds = rawRetry == null ? Number.NaN : Number(rawRetry);
+        const waitMs = Number.isFinite(retrySeconds) ? Math.max(15_000, retrySeconds * 1000) : 60_000;
+        marketDiscordLastSentAt = Date.now() + waitMs - 15_000;
+        throw new Error(`Discord webhook rate-limited; retrying in ${Math.ceil(waitMs / 1000)}s`);
+      }
+      throw new Error(`Discord webhook HTTP ${response.status}`);
+    }
     const result = await response.json().catch(() => ({})) as { id?: string };
     if (result.id) marketDiscordMessageId = result.id;
   } catch (error) {
