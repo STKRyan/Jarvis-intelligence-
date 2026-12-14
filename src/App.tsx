@@ -110,6 +110,7 @@ import { LiveTraderArena } from './components/LiveTraderArena';
 import { ShowcaseWebsite } from './components/ShowcaseWebsite';
 import { KnowledgeBibleView } from './components/KnowledgeBibleView';
 import { DynamicScheduleView } from './components/DynamicScheduleView';
+import { CentralIntelligenceView } from './components/CentralIntelligenceView';
 import {
   BibleLesson,
   createLessonFromTrade,
@@ -125,6 +126,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'core', label: 'Central AI Core', icon: Brain },
   { id: 'schedule', label: 'Dynamic Schedule', icon: CalendarClock },
   { id: 'arena', label: 'Live Trader Arena', icon: Gamepad2 },
   { id: 'live5m', label: '5-Min Markets', icon: Timer },
@@ -1617,6 +1619,9 @@ export default function App() {
             nowMs={nowMs}
             onNotify={notifySchedule}
           />
+          {/* ---------------- CENTRAL AI CORE ---------------- */}
+          {activeTab === 'core' && <CentralIntelligenceView connected={marketStream.connected} lastMessageAt={marketStream.lastMessageAt} prices={prices} brains={consensus.brains} confidencePct={consensus.confidencePct} vetoCount={consensus.vetoCount} anomalies={anomalies} trades={[...trades5m, ...trades15m]} knowledgeCount={historicalVotesCount + bibleLessons.length} />}
+
           {/* ---------------- LIVE TRADER ARENA (Video-Game Style) ---------------- */}
           {activeTab === 'arena' && (
             <LiveTraderArena
