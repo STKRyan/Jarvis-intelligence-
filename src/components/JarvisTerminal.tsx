@@ -7,6 +7,11 @@ import type {
   MarketInterval,
 } from '../types/jarvis';
 import { CandlestickChart } from './CandlestickChart';
+import liquiditySweepGif from '../assets/images/liquidity-sweep.gif';
+import snipeGif from '../assets/images/snipe.gif';
+import scalpGif from '../assets/images/scalp.gif';
+import rugPullGif from '../assets/images/rug-pull.gif';
+import whaleDetectedGif from '../assets/images/whale-detected.gif';
 
 interface JarvisTerminalProps {
   candles: Candle[];
@@ -57,8 +62,25 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
 
   const live = feedConnected && feedSource !== 'simulated-replay' && feedSource !== 'loading';
 
+  const eventArtwork =
+    activeEvent?.type === 'RUG_RISK'
+      ? rugPullGif
+      : activeEvent && (activeEvent.type === 'SWEEP_HIGH' || activeEvent.type === 'SWEEP_LOW')
+        ? liquiditySweepGif
+        : activeEvent && /whale/i.test(`${activeEvent.title} ${activeEvent.detail}`)
+          ? whaleDetectedGif
+          : !activeEvent && activeSetup === 'SNIPE'
+            ? snipeGif
+            : !activeEvent && activeSetup === 'SCALP'
+              ? scalpGif
+              : null;
+
   return (
     <section className="relative flex h-full min-h-[430px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-slate-950/20 text-white backdrop-blur-[2px]">
+      {eventArtwork && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <img src={eventArtwork} alt="" className="h-full w-full object-cover opacity-35" />
+        <div className="absolute inset-0 bg-slate-950/35" />
+      </div>}
       {activeEvent && <div aria-live="polite" className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${activeEvent.type === 'RUG_RISK' ? 'bg-[radial-gradient(ellipse_at_50%_100%,rgba(239,68,68,.28),transparent_60%)]' : 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(220,38,38,.18),transparent_62%)]'}`}>
         <div className="absolute -right-12 -top-12 h-56 w-56 rounded-full border border-rose-300/10 animate-ping" />
         <div className="absolute inset-x-0 top-3 text-center text-[10px] font-black tracking-[.35em] text-rose-200/80">{activeEvent.title.toUpperCase()}</div>
