@@ -156,6 +156,25 @@ interface ToastItem {
   id: string;
   text: string;
   severity: 'info' | 'warning' | 'critical' | 'success';
+  artwork?: string;
+}
+
+const ALERT_GIFS = {
+  liquiditySweep: new URL('./assets/images/liquidity-sweep.gif', import.meta.url).href,
+  snipe: new URL('./assets/images/snipe.gif', import.meta.url).href,
+  scalp: new URL('./assets/images/scalp.gif', import.meta.url).href,
+  rugPull: new URL('./assets/images/rug-pull.gif', import.meta.url).href,
+  whale: new URL('./assets/images/whale-detected.gif', import.meta.url).href,
+};
+
+function alertArtworkFor(text: string): string | undefined {
+  const value = text.toUpperCase();
+  if (value.includes('RUG PULL') || value.includes('RUG_RISK') || value.includes('RUG RISK')) return ALERT_GIFS.rugPull;
+  if (value.includes('LIQUIDITY SWEEP') || value.includes('SWEEP_HIGH') || value.includes('SWEEP_LOW') || value.includes('BUY SWEEP') || value.includes('SELL SWEEP')) return ALERT_GIFS.liquiditySweep;
+  if (value.includes('WHALE')) return ALERT_GIFS.whale;
+  if (value.includes('SNIPE')) return ALERT_GIFS.snipe;
+  if (value.includes('SCALP')) return ALERT_GIFS.scalp;
+  return undefined;
 }
 
 export default function App() {
@@ -355,7 +374,7 @@ export default function App() {
   const pushToast = useCallback(
     (text: string, severity: ToastItem['severity'] = 'info') => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [{ id, text, severity }, ...prev].slice(0, 3));
+      setToasts((prev) => [{ id, text, severity, artwork: alertArtworkFor(text) }, ...prev].slice(0, 3));
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 6500);
@@ -2446,7 +2465,17 @@ export default function App() {
                   : 'border-white/[0.12] bg-[#141921]/95 text-slate-200'
               }`}
             >
-              {t.text}
+              <div className="flex items-center gap-3">
+                {t.artwork && (
+                  <img
+                    src={t.artwork}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-14 w-20 shrink-0 rounded-md border border-white/10 object-cover"
+                  />
+                )}
+                <span>{t.text}</span>
+              </div>
             </div>
           ))}
         </div>
