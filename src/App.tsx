@@ -154,6 +154,8 @@ interface ToastItem {
 
 export default function App() {
   const marketStream = useMarketStream();
+  const btcSnapshotRef = useRef(marketStream.btcSnapshot);
+  useEffect(() => { btcSnapshotRef.current = marketStream.btcSnapshot; }, [marketStream.btcSnapshot]);
   const [showWebsite, setShowWebsite] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -434,8 +436,9 @@ export default function App() {
 
   // ---------- Fetch Live Prices (7 markets, cross-source disagreement check) ----------
   const fetchPrices = useCallback(async () => {
-    const btcIsFresh = Boolean(marketStream.btcSnapshot &&
-      Date.now() - marketStream.btcSnapshot.timestamp <= 15_000);
+    const latestBtcSnapshot = btcSnapshotRef.current;
+    const btcIsFresh = Boolean(latestBtcSnapshot &&
+      Date.now() - latestBtcSnapshot.timestamp <= 15_000);
     const syms = TRACKED_MARKETS
       .filter((market) => !btcIsFresh || market.symbol !== 'BTC')
       .map((m) => m.symbol).join(',');
@@ -464,7 +467,7 @@ export default function App() {
     setSecondarySource(null);
     setLastUpdated(Date.now());
     return replay;
-  }, [priceSource, marketStream.btcSnapshot]);
+  }, [priceSource]);
 
   // ---------- Fetch SEPARATE 5m & 15m Candles + Order Book ----------
   const fetchMarketData = useCallback(
@@ -476,7 +479,7 @@ export default function App() {
       let rawBids: Array<[number, number]> = [];
       let rawAsks: Array<[number, number]> = [];
 
-      const btcSnapshot = symbol === 'BTC' ? marketStream.btcSnapshot : null;
+      const btcSnapshot = symbol === 'BTC' ? btcSnapshotRef.current : null;
       const btcSnapshotFresh = Boolean(btcSnapshot &&
         Date.now() - btcSnapshot.timestamp <= 15_000 &&
         Date.now() - btcSnapshot.timestamp >= -5_000);
@@ -554,7 +557,7 @@ export default function App() {
         }
       }
     },
-    [announce, prices, marketStream.btcSnapshot]
+    [announce, prices]
   );
 
   // ---------- Parallel 7-Market Best-Setup Scanner ----------
