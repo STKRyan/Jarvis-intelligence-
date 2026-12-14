@@ -1,29 +1,23 @@
 # Canonical market-data service
 
-The website is a consumer of the existing `btc-safe-trader-v2` market-data producer. It does not poll a second spot-price provider for its dashboard market state.
+The existing `Jarvis-enterpris` web service owns the canonical public market feed. It polls Binance public 5m/15m OHLCV and 24-hour ticker data for the seven tracked assets, then fetches Binance depth and independent Coinbase public order-flow for the currently active dashboard asset.
 
-## Ingress
+## Single-source flow
 
-The existing `multi-asset-paper-scanner` worker posts authenticated JSON snapshots to:
+1. `MarketDataHub` refreshes the seven-asset spot/candle cache on a 10-second cadence.
+2. The hub computes RSI, Connors RSI, SMA/EMA, relative volume, pivot support/resistance, and double-top/bottom state once per accepted update.
+3. The same enriched snapshot is broadcast through the existing dashboard `/ws/market` WebSocket.
+4. The same snapshot is formatted into a compact multi-asset Discord chart-board embed and edited on a 15-second cadence.
+5. Dashboard prices, klines, depth, Coinbase evidence, scanner rows, and Discord `/alert` all read from the same hub.
 
-`POST /api/internal/market-data`
+Polymarket and Kalshi contract odds remain separate venue-specific feeds because they represent prediction contracts rather than spot prices.
 
-Authentication header:
+## Render configuration
 
-`x-jarvis-market-token: <JARVIS_MARKET_DATA_TOKEN>`
+No additional Render service, worker, secret, or paid upgrade is required. The chart board uses `DISCORD_MARKET_CHART_WEBHOOK_URL` if configured, and otherwise falls back to the existing `DISCORD_WEBHOOK_URL`.
 
-The token must be identical on the scanner worker and this web service. The payload contains the asset, source timestamp, separate 5m and 15m OHLCV candles, Binance live-tape order-flow/book evidence, and independent Coinbase order-flow evidence.
+The old `btc-safe-trader-v2` multi-asset worker is not required for this web feed. It remains separate and is not resumed or modified by this integration.
 
-## Fan-out
+## Safety
 
-- `GET /api/market/snapshot?symbol=BTC` returns the latest enriched snapshot.
-- `GET /api/market/discord-preview?symbol=BTC` returns Discord embed formatting and Chart.js-compatible datasets.
-- `/ws/market` streams `market-ticker` and `market-snapshot` frames to the dashboard.
-- Existing market prices, klines, depth, Coinbase evidence, and scanner routes read from the same in-memory hub.
-- A dedicated `DISCORD_MARKET_CHART_WEBHOOK_URL` publishes one edited multi-asset chart-board message on a 15-second cadence. The existing `DISCORD_BTC_CHART_WEBHOOK_URL` may be used as a fallback.
-
-Polymarket and Kalshi contract quotes remain separate venue-specific data because they represent prediction-market contracts, not spot prices.
-
-## Analysis
-
-Each accepted snapshot is analyzed once for RSI, Connors RSI, SMA/EMA, relative volume, pivot support/resistance, and double-top/bottom patterns. The same enriched result is sent to the web dashboard and Discord formatter. Missing or stale evidence is not replaced with invented prices. This service remains paper-only and does not execute trades.
+The service uses public read-only market endpoints. It does not place orders, alter paper-trade history, or invent prices when feeds are unavailable. Missing exchange history remains warming/unavailable until a valid feed response arrives.
