@@ -1,5 +1,7 @@
 import { Readable } from 'node:stream';
 import { Client, GatewayIntentBits } from 'discord.js';
+import { Readable } from 'node:stream';
+import prism from 'prism-media';
 import {
   AudioPlayerStatus,
   createAudioPlayer,
