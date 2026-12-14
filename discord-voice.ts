@@ -91,20 +91,78 @@ function attachAudioReceiver(guildId: string): void {
   });
 }
 
+function wavTo48kStereoPcm(wav: Buffer): Buffer {
+  if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
+    throw new Error('Voice generator did not return a PCM WAV file.');
+  }
+  let offset = 12;
+  let channels = 0;
+  let sampleRate = 0;
+  let bitsPerSample = 0;
+  let format = 0;
+  let dataOffset = -1;
+  let dataLength = 0;
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4);
+    const length = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (id === 'fmt ' && length >= 16 && start + 16 <= wav.length) {
+      format = wav.readUInt16LE(start);
+      channels = wav.readUInt16LE(start + 2);
+      sampleRate = wav.readUInt32LE(start + 4);
+      bitsPerSample = wav.readUInt16LE(start + 14);
+    } else if (id === 'data') {
+      dataOffset = start;
+      dataLength = Math.min(length, wav.length - start);
+      break;
+    }
+    offset = start + length + (length % 2);
+  }
+  if (format !== 1 || bitsPerSample !== 16 || ![1, 2].includes(channels) || sampleRate < 8_000 || dataOffset < 0) {
+    throw new Error('Discord voice playback currently requires 16-bit PCM WAV audio.');
+  }
+  const sourceFrames = Math.floor(dataLength / (channels * 2));
+  const outputFrames = Math.max(1, Math.floor(sourceFrames * 48_000 / sampleRate));
+  const output = Buffer.alloc(outputFrames * 4);
+  const sample = (frame: number, channel: number) => {
+    const safeFrame = Math.min(sourceFrames - 1, Math.max(0, frame));
+    const at = dataOffset + (safeFrame * channels + (channels === 1 ? 0 : channel)) * 2;
+    return wav.readInt16LE(at);
+  };
+  for (let frame = 0; frame < outputFrames; frame += 1) {
+    const position = frame * sampleRate / 48_000;
+    const low = Math.floor(position);
+    const fraction = position - low;
+    for (let channel = 0; channel < 2; channel += 1) {
+      const a = sample(low, channel);
+      const b = sample(Math.min(sourceFrames - 1, low + 1), channel);
+      const value = Math.round(a + (b - a) * fraction);
+      output.writeInt16LE(Math.max(-32768, Math.min(32767, value)), (frame * 2 + channel) * 2);
+    }
+  }
+  const frameBytes = 960 * 2 * 2;
+  const paddedLength = Math.ceil(output.length / frameBytes) * frameBytes;
+  return paddedLength === output.length ? output : Buffer.concat([output, Buffer.alloc(paddedLength - output.length)]);
+}
+
 export async function playJarvisVoiceAudio(guildId: string, wav: Buffer): Promise<void> {
   const connection = getVoiceConnection(guildId);
   if (!connection || connection.state.status !== VoiceConnectionStatus.Ready) {
     throw new Error('Jarvis is not connected to a ready Discord voice channel.');
   }
+  const pcm = wavTo48kStereoPcm(wav);
+  const encoder = new prism.opus.Encoder({ rate: 48_000, channels: 2, frameSize: 960 });
+  const opus = Readable.from([pcm]).pipe(encoder);
   const player = createAudioPlayer();
   connection.subscribe(player);
-  const resource = createAudioResource(Readable.from([wav]), { inputType: StreamType.Arbitrary });
-  player.play(resource);
-  await new Promise<void>((resolve, reject) => {
+  const resource = createAudioResource(opus, { inputType: StreamType.Opus });
+  const finished = new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Discord voice playback timed out.')), 30_000);
     player.once(AudioPlayerStatus.Idle, () => { clearTimeout(timeout); resolve(); });
     player.once('error', (error) => { clearTimeout(timeout); reject(error); });
   });
+  player.play(resource);
+  await finished;
 }
 
 let resolveClientReady!: () => void;
