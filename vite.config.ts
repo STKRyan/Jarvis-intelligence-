@@ -43,7 +43,7 @@ export default defineConfig(() => {
     preview: {
       // Allow any hostname to reach the Vite preview server.
       // Use only in a trusted deployment environment.
-      allowedHosts: true,
+      allowedHosts: true as const,
     },
   };
 });
