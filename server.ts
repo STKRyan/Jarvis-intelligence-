@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { connectJarvisVoice, startJarvisVoiceGateway } from './discord-voice.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -414,18 +415,55 @@ app.post('/api/interactions', async (req: Request, res: Response) => {
   }
 
   if (commandName === 'join') {
-    // The Python voice service is a separate process. Do not claim a connection
-    // until its documented authenticated HTTP endpoint is configured.
-    if (!process.env.VOICE_SERVICE_URL || !process.env.VOICE_SERVICE_TOKEN) {
-      res.status(200).json(discordReply(
-        `Jarvis /join is registered for voice channel ${JARVIS_VOICE_CHANNEL_ID}, but the voice bridge is not configured yet. Add VOICE_SERVICE_URL and VOICE_SERVICE_TOKEN after confirming the Python service's join endpoint. No connection has been claimed.`
-      ));
+    const guildId = typeof req.body?.guild_id === 'string' ? req.body.guild_id : '';
+    const interactionToken = typeof req.body?.token === 'string' ? req.body.token : '';
+
+    if (!guildId || !interactionToken) {
+      res.status(200).json(discordReply('Jarvis /join must be used inside the configured Discord server.'));
       return;
     }
 
-    res.status(200).json(discordReply(
-      'The voice bridge credentials are present, but its exact join endpoint contract has not yet been verified. Jarvis has not attempted to connect.'
-    ));
+    // Acknowledge within Discord's 3-second interaction deadline, then report
+    // the actual Gateway voice-connection result through the original response.
+    res.status(200).json({ type: 5, data: { flags: 64 } });
+    void connectJarvisVoice(guildId)
+      .then(async () => {
+        const response = await fetch(
+          `https://discord.com/api/v10/webhooks/${JARVIS_DISCORD_APPLICATION_ID}/${interactionToken}/messages/@original`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              content: `Jarvis is connected to the configured voice channel (${JARVIS_VOICE_CHANNEL_ID}). Voice connection confirmed.`,
+            }),
+            signal: AbortSignal.timeout(10_000),
+          }
+        );
+        if (!response.ok) {
+          console.error(`[discord-voice] Could not update /join response: Discord HTTP ${response.status}.`);
+        }
+      })
+      .catch(async (error: unknown) => {
+        const reason = error instanceof Error ? error.message : 'Unknown voice connection error.';
+        console.error('[discord-voice] /join failed:', reason);
+        try {
+          const response = await fetch(
+            `https://discord.com/api/v10/webhooks/${JARVIS_DISCORD_APPLICATION_ID}/${interactionToken}/messages/@original`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: `Jarvis could not join voice: ${reason}` }),
+              signal: AbortSignal.timeout(10_000),
+            }
+          );
+          if (!response.ok) {
+            console.error(`[discord-voice] Could not update failed /join response: Discord HTTP ${response.status}.`);
+          }
+        } catch (updateError) {
+          const updateMessage = updateError instanceof Error ? updateError.message : 'Unknown Discord response error.';
+          console.error('[discord-voice] Failed to report /join error:', updateMessage);
+        }
+      });
     return;
   }
 
@@ -1779,6 +1817,8 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
 // ---------- Vite Dev Middleware / Production Static Hosting ----------
 
 async function startServer() {
+  // One Gateway client owns voice state; slash commands remain handled by the signed HTTP endpoint.
+  startJarvisVoiceGateway();
   // Registration is idempotent: a single global bulk overwrite per process start.
   void registerJarvisDiscordCommands();
 
