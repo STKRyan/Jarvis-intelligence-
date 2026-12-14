@@ -58,7 +58,7 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
   const live = feedConnected && feedSource !== 'simulated-replay' && feedSource !== 'loading';
 
   return (
-    <section className="relative flex h-full min-h-[430px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#0F172A]/85 text-white backdrop-blur-md">
+    <section className="relative flex h-full min-h-[430px] flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-slate-950/20 text-white backdrop-blur-[2px]">
       {activeEvent && <div aria-live="polite" className={`pointer-events-none absolute inset-0 z-0 overflow-hidden ${activeEvent.type === 'RUG_RISK' ? 'bg-[radial-gradient(ellipse_at_50%_100%,rgba(239,68,68,.28),transparent_60%)]' : 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(220,38,38,.18),transparent_62%)]'}`}>
         <div className="absolute -right-12 -top-12 h-56 w-56 rounded-full border border-rose-300/10 animate-ping" />
         <div className="absolute inset-x-0 top-3 text-center text-[10px] font-black tracking-[.35em] text-rose-200/80">{activeEvent.title.toUpperCase()}</div>
@@ -90,7 +90,7 @@ export const JarvisTerminal: React.FC<JarvisTerminalProps> = ({
         />
       </div>
 
-      <footer className="grid grid-cols-2 gap-3 border-t border-white/10 bg-slate-950/60 px-4 py-3 text-xs sm:grid-cols-5">
+      <footer className="grid grid-cols-2 gap-3 border-t border-white/10 bg-slate-950/20 backdrop-blur-sm px-4 py-3 text-xs sm:grid-cols-5">
         <div>
           <p className="text-[10px] uppercase tracking-wider text-slate-500">Open positions</p>
           <p className="mt-1 font-mono font-bold text-emerald-300">{activeLegs}</p>
