@@ -1,12 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MarketPrice } from '../types/jarvis';
+import type { CoinbaseFlowSnapshot, Candle, MarketInterval, MarketPrice } from '../types/jarvis';
+
+export interface MarketStreamSnapshot {
+  asset: string;
+  timestamp: number;
+  source: string;
+  price: number;
+  exchange: Record<string, unknown>;
+  coinbase: Record<string, unknown> & Partial<CoinbaseFlowSnapshot>;
+  timeframes: Record<MarketInterval, { candles: Candle[]; analysis: any; chartDatasets: unknown[] }>;
+  discordEmbeds: Array<Record<string, unknown>>;
+}
 
 type MarketStreamMessage =
   | { type: 'connection'; connected: boolean; source: string; timestamp: number }
-  | { type: 'market-ticker'; source: string; timestamp: number; prices: Record<string, MarketPrice> };
+  | { type: 'market-ticker'; source: string; timestamp: number; prices: Record<string, MarketPrice> }
+  | { type: 'market-snapshot'; timestamp: number; snapshot: MarketStreamSnapshot };
 
 export function useMarketStream() {
   const [prices, setPrices] = useState<Record<string, MarketPrice>>({});
+  const [snapshots, setSnapshots] = useState<Record<string, MarketStreamSnapshot>>({});
   const [connected, setConnected] = useState(false);
   const [lastMessageAt, setLastMessageAt] = useState<number | null>(null);
   const retryDelay = useRef(1_000);
@@ -37,6 +50,11 @@ export function useMarketStream() {
           if (message.type === 'market-ticker' && message.prices) {
             setPrices((current) => ({ ...current, ...message.prices }));
             setConnected(true);
+            return;
+          }
+          if (message.type === 'market-snapshot' && message.snapshot?.asset) {
+            setSnapshots((current) => ({ ...current, [message.snapshot.asset]: message.snapshot }));
+            setConnected(true);
           }
         } catch {
           // Ignore malformed frames; the next valid exchange tick will recover state.
@@ -64,5 +82,5 @@ export function useMarketStream() {
     };
   }, []);
 
-  return { prices, connected, lastMessageAt };
+  return { prices, snapshots, connected, lastMessageAt };
 }
