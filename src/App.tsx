@@ -33,6 +33,7 @@ import {
   ChatMessage,
   CoinbaseFlowSnapshot,
   FeedSource,
+  UserPreferenceProfile,
   Holding,
   JarvisBackupPayload,
   MarketInterval,
@@ -196,6 +197,21 @@ export default function App() {
   const [botConfig, setBotConfig] = useState<BotConfig>(() =>
     loadJson(STORAGE_KEYS.botConfig, DEFAULT_BOT_CONFIG)
   );
+  const [arenaPrefs, setArenaPrefs] = useState<UserPreferenceProfile>(() => ({
+    riskTier: 'SAFE',
+    allowedAssets: TRACKED_MARKETS.map((market) => market.symbol),
+    allowedStrategies: ['SNIPE', 'SCALP', 'FLIP'],
+    allowedTimeframes: ['5m', '15m'],
+    minConfidencePct: 70,
+    minTargetPct: 1,
+    maxStopPct: 1,
+    minRiskReward: 1.5,
+    minCompositeScore: 70,
+    autoExecuteLoop: false,
+    loopIntervalSec: 30,
+    eventOverlaysEnabled: true,
+  }));
+  const [arenaVaultUsd, setArenaVaultUsd] = useState(0);
   const [trades5m, setTrades5m] = useState<PaperTrade[]>(() =>
     loadJson(STORAGE_KEYS.trades5m, [])
   );
@@ -1764,6 +1780,32 @@ export default function App() {
               onQuickTrade={(tf, dir, strat) =>
                 openPaperTrade(tf, dir, strat, `Arena ${strat} ${dir} entry.`)
               }
+              userPrefs={arenaPrefs}
+              activeRiskScore={{
+                compositeScore: consensus.confidencePct,
+                grade: consensus.confidencePct >= 90 ? 'A+' : consensus.confidencePct >= 80 ? 'A' : consensus.confidencePct >= 70 ? 'B' : consensus.confidencePct >= 60 ? 'C' : 'SKIP',
+                tierFit: arenaPrefs.riskTier,
+                passed: consensus.finalCall !== 'WAIT' && consensus.confidencePct >= arenaPrefs.minConfidencePct,
+                recommendedStakeMultiplier: 1,
+                breakdown: {
+                  targetScore: consensus.confidencePct,
+                  stopScore: consensus.confidencePct,
+                  confidenceScore: consensus.confidencePct,
+                  riskRewardScore: consensus.confidencePct,
+                },
+                reasons: consensus.vetoSummary ? [consensus.vetoSummary] : [],
+              }}
+              onUpdatePrefs={(next) => setArenaPrefs({ ...next, autoExecuteLoop: false })}
+              executionMode="PAPER"
+              onChangeExecutionMode={(mode) => {
+                if (mode === 'REAL') pushToast('Real-money execution is disabled. Jarvis remains paper-trading-only.', 'warning');
+              }}
+              safeVaultUsd={arenaVaultUsd}
+              onDepositVault={(amount) => setArenaVaultUsd((current) => current + Math.max(0, Number(amount) || 0))}
+              onWithdrawVault={(amount) => setArenaVaultUsd((current) => Math.max(0, current - Math.max(0, Number(amount) || 0)))}
+              gateBypass={false}
+              onToggleGateBypass={() => pushToast('Manual safety bypass is disabled. Protected-principal rules remain enforced.', 'warning')}
+              onManualRealCall={() => pushToast('Real-money calls are disabled. Use paper-trading controls instead.', 'warning')}
             />
           )}
 
