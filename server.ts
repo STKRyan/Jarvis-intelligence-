@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Buffer } from 'node:buffer';
+import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -16,6 +17,25 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
+
+function authorizeOptionalJarvisWorker(req: Request, res: Response): boolean {
+  const authorization = req.get('authorization');
+  // Browser clients retain the existing same-origin route behavior. Worker calls
+  // may send a Bearer token, which must match the server-side secret.
+  if (!authorization) return true;
+  const expected = process.env.JARVIS_WORKER_SHARED_TOKEN?.trim() || '';
+  const supplied = authorization.replace(/^Bearer\\s+/i, '').trim();
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!expected || !/^Bearer\\s+/i.test(authorization) ||
+      expectedBytes.length !== suppliedBytes.length ||
+      !timingSafeEqual(expectedBytes, suppliedBytes)) {
+    res.status(401).json({ error: 'Unauthorized worker request.' });
+    return false;
+  }
+  return true;
+}
+
 const marketDataHub = new MarketDataHub();
 const paperLedgerStore = new PaperLedgerStore();
 const httpServer = createServer(app);
@@ -1761,6 +1781,7 @@ app.post('/api/jarvis/analyze', async (req: Request, res: Response) => {
 // ---------- Ask Jarvis Interactive Research & Trading Chat ----------
 
 app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
   if (!process.env.GEMINI_API_KEY) {
     res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.' });
     return;
@@ -1915,6 +1936,7 @@ function isQuotaError(msg: string): boolean {
 }
 
 app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
   if (!process.env.GEMINI_API_KEY) {
     res.json({
       audioBase64: null,
