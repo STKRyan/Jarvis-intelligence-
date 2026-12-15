@@ -6,6 +6,7 @@ import path from 'path';
 import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MarketDataHub } from './src/server/market-data-hub.ts';
+import { PaperLedgerStore, isValidInstallationId, validatePaperLedgerSnapshot } from './src/server/paper-ledger-store.ts';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -23,6 +24,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 const marketDataHub = new MarketDataHub();
+const paperLedgerStore = new PaperLedgerStore();
 const httpServer = createServer(app);
 const marketWss = new WebSocketServer({ noServer: true });
 let marketDiscordMessageId: string | null = null;
@@ -55,6 +57,53 @@ const ttsAi = new GoogleGenAI({
       'User-Agent': 'aistudio-build',
     },
   },
+});
+
+
+// ---------- Persistent paper-trading ledger (PostgreSQL) ----------
+// The installation UUID is a private browser-scoped identifier, not account authentication.
+// Only paper trade records and balances are accepted; credentials and secrets are never stored.
+app.get('/api/paper-ledger/:installationId', async (req: Request, res: Response) => {
+  const installationId = req.params.installationId;
+  if (!isValidInstallationId(installationId)) {
+    res.status(400).json({ error: 'Invalid installation identifier.' });
+    return;
+  }
+  if (!paperLedgerStore.configured) {
+    res.status(503).json({ error: 'Paper-ledger database is not configured.' });
+    return;
+  }
+  try {
+    const snapshot = await paperLedgerStore.read(installationId);
+    res.json({ snapshot });
+  } catch (error) {
+    console.error('[paper-ledger] Read failed:', error instanceof Error ? error.message : error);
+    res.status(503).json({ error: 'Paper ledger is temporarily unavailable.' });
+  }
+});
+
+app.put('/api/paper-ledger/:installationId', async (req: Request, res: Response) => {
+  const installationId = req.params.installationId;
+  if (!isValidInstallationId(installationId)) {
+    res.status(400).json({ error: 'Invalid installation identifier.' });
+    return;
+  }
+  if (!paperLedgerStore.configured) {
+    res.status(503).json({ error: 'Paper-ledger database is not configured.' });
+    return;
+  }
+  const bodyBytes = Buffer.byteLength(JSON.stringify(req.body ?? {}), 'utf8');
+  if (bodyBytes > 1_500_000 || !validatePaperLedgerSnapshot(req.body)) {
+    res.status(413).json({ error: 'Invalid or oversized paper-ledger snapshot.' });
+    return;
+  }
+  try {
+    await paperLedgerStore.write(installationId, req.body);
+    res.json({ saved: true, updatedAt: Date.now() });
+  } catch (error) {
+    console.error('[paper-ledger] Write failed:', error instanceof Error ? error.message : error);
+    res.status(503).json({ error: 'Paper ledger could not be saved.' });
+  }
 });
 
 const SUPPORTED_INTERVALS = new Set(['1m', '5m', '15m', '1h', '4h', '1d']);
