@@ -407,6 +407,8 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
             </button>
             <button
               type="button"
+              disabled
+              aria-label="Real-money execution is disabled"
               onClick={() => onChangeExecutionMode('REAL')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
                 executionMode === 'REAL'
@@ -482,6 +484,8 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
               </span>
               <button
                 type="button"
+                disabled
+                aria-label="Safety bypass is disabled"
                 onClick={onToggleGateBypass}
                 className={`rounded-lg border px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
                   gateBypass
@@ -547,6 +551,8 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
             <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.07]">
               <button
                 type="button"
+                disabled
+                aria-label="Real-money upward trade is disabled"
                 onClick={() => onManualRealCall('UP')}
                 className="rounded-lg bg-[#00F090] py-2 font-mono text-xs font-bold text-[#040508] hover:brightness-110"
               >
@@ -554,6 +560,8 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
               </button>
               <button
                 type="button"
+                disabled
+                aria-label="Real-money downward trade is disabled"
                 onClick={() => onManualRealCall('DOWN')}
                 className="rounded-lg bg-[#FF2A4D] py-2 font-mono text-xs font-bold text-white hover:brightness-110"
               >
@@ -593,6 +601,8 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
               </select>
               <button
                 type="button"
+                disabled
+                aria-label="Automatic execution loop is disabled"
                 onClick={() =>
                   onUpdatePrefs({ ...userPrefs, autoExecuteLoop: !userPrefs.autoExecuteLoop })
                 }
@@ -603,7 +613,7 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
                 }`}
               >
                 {userPrefs.autoExecuteLoop ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{userPrefs.autoExecuteLoop ? 'Pause Loop' : 'Start Always-On Loop'}</span>
+                <span>Auto Loop Locked (paper safety)</span>
               </button>
             </div>
           </div>
