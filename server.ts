@@ -1780,6 +1780,39 @@ app.post('/api/jarvis/analyze', async (req: Request, res: Response) => {
 
 // ---------- Ask Jarvis Interactive Research & Trading Chat ----------
 
+app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({ error: 'Jarvis speech transcription is not configured.' });
+    return;
+  }
+  const mimeType = String(req.body?.mimeType || 'audio/wav').toLowerCase();
+  const audioBase64 = String(req.body?.audioBase64 || '');
+  if (mimeType !== 'audio/wav' || !audioBase64 ||
+      audioBase64.length > 1_200_000 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64)) {
+    res.status(400).json({ error: 'Send a valid WAV recording under the supported size limit.' });
+    return;
+  }
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: 'Transcribe this voice recording accurately. Return only the words spoken. If there is no intelligible speech, return an empty response.' },
+          { inlineData: { mimeType, data: audioBase64 } },
+        ],
+      }],
+    });
+    res.json({ transcript: String(response.text || '').trim().slice(0, 1800) });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Speech transcription failed.';
+    console.error('[jarvis/transcribe] error:', message.slice(0, 300));
+    res.status(502).json({ error: 'Jarvis could not transcribe the audio.' });
+  }
+});
+
 app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
   if (!authorizeOptionalJarvisWorker(req, res)) return;
   if (!process.env.GEMINI_API_KEY) {
