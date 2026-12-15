@@ -2068,7 +2068,7 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
       if (base64Audio) {
         const sourceMimeType = String(audioPart.inlineData?.mimeType || 'audio/pcm;rate=24000').toLowerCase();
         const audioBytes = Buffer.from(base64Audio, 'base64');
-        const sampleRate = Number(sourceMimeType.match(/rate=(\\d+)/)?.[1] || 24_000);
+        const sampleRate = Number(sourceMimeType.match(/rate=(\d+)/)?.[1] || 24_000);
         const channels = /stereo|channels=2/.test(sourceMimeType) ? 2 : 1;
         const wavBytes = sourceMimeType.includes('wav')
           ? audioBytes
