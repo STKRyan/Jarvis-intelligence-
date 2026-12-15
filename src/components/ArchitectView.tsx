@@ -4,6 +4,7 @@ import { BotConfig, GeneratedCodeArtifact, PaperTrade } from '../types/jarvis';
 import { JARVIS_BLUEPRINTS } from '../lib/blueprints';
 import { parseImportedBackup } from '../lib/storage';
 import { JarvisBackupPayload } from '../types/jarvis';
+import { RepositoryUploadView } from './RepositoryUploadView';
 
 interface ArchitectViewProps {
   botConfig: BotConfig;
@@ -210,6 +211,8 @@ export const ArchitectView: React.FC<ArchitectViewProps> = ({
           </div>
         )}
       </form>
+
+      <RepositoryUploadView />
 
       {/* Blueprints & Deployment Library */}
       <div className="grid gap-6 lg:grid-cols-12">

@@ -7,6 +7,7 @@ import path from 'path';
 import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MarketDataHub } from './src/server/market-data-hub.ts';
+import { parseRepositoryUpload, pushFilesToGitHub } from './src/server/repository-upload.ts';
 import { fileURLToPath } from 'url';
 import { verifyDiscordInteractionSignature } from './discord-signature.ts';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -59,6 +60,29 @@ function authorizeOptionalJarvisWorker(req: Request, res: Response): boolean {
       expectedBytes.length !== suppliedBytes.length ||
       !timingSafeEqual(expectedBytes, suppliedBytes)) {
     res.status(401).json({ error: 'Unauthorized worker request.' });
+    return false;
+  }
+  return true;
+}
+
+function authorizeRepositoryUpload(req: Request, res: Response, githubToken: string): boolean {
+  const accessToken = process.env.GITHUB_UPLOAD_ACCESS_TOKEN?.trim() || '';
+  if (!githubToken || accessToken.length < 32) {
+    res.status(503).json({ error: 'Repository upload is not configured on the server.' });
+    return false;
+  }
+
+  const authorization = req.get('authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  const supplied = match?.[1].trim() || '';
+  const expectedBytes = Buffer.from(accessToken);
+  const suppliedBytes = Buffer.from(supplied);
+  if (
+    !supplied ||
+    expectedBytes.length !== suppliedBytes.length ||
+    !timingSafeEqual(expectedBytes, suppliedBytes)
+  ) {
+    res.status(401).json({ error: 'Unauthorized repository upload.' });
     return false;
   }
   return true;
@@ -1941,6 +1965,37 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
 });
 
 // ---------- Jarvis Architecture Code & Deployment Generator ----------
+
+app.post('/api/repository-upload', async (req: Request, res: Response) => {
+  const githubToken = process.env.GITHUB_REPOSITORY_TOKEN?.trim() || '';
+  if (!authorizeRepositoryUpload(req, res, githubToken)) return;
+
+  let payload: ReturnType<typeof parseRepositoryUpload>;
+  try {
+    payload = parseRepositoryUpload(req.body);
+  } catch (error) {
+    res.status(400).json({
+      error: error instanceof Error ? error.message : 'Invalid repository upload request.',
+    });
+    return;
+  }
+
+  try {
+    const commit = await pushFilesToGitHub(payload, {
+      owner: 'STKRyan',
+      repo: 'Jarvis-intelligence-',
+      branch: 'main',
+      token: githubToken,
+    });
+    res.json({ commit });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'GitHub request failed.';
+    console.error('[repository-upload] Push failed:', message);
+    res.status(502).json({
+      error: 'GitHub could not accept this commit. Check the token scope and main-branch rules.',
+    });
+  }
+});
 
 app.post('/api/jarvis/code', async (req: Request, res: Response) => {
   if (!process.env.GEMINI_API_KEY) {
