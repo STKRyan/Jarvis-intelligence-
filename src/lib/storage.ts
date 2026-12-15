@@ -80,6 +80,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   startingBankrollUsd: 20,
   targetBankrollUsd: 100, // e.g. $20 start + $80 desired profit goal
   preferredStakeUsd: 5, // $1–$10 preferred paper stake
+  profitOnlyAllocationPct: 0.02, // Default to 2%; hard-capped between 2% and 5%
   roundTripFeePct: 0.1,
   slippagePct: 0.05,
   maxDailyLossPct: 15,
