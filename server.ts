@@ -24,10 +24,10 @@ function authorizeOptionalJarvisWorker(req: Request, res: Response): boolean {
   // Background voice-worker calls must present the configured shared secret.
   if (!authorization) return true;
   const expected = process.env.JARVIS_WORKER_SHARED_TOKEN?.trim() || '';
-  const supplied = authorization.replace(/^Bearer\\s+/i, '').trim();
+  const supplied = authorization.replace(/^Bearer\s+/i, '').trim();
   const expectedBytes = Buffer.from(expected);
   const suppliedBytes = Buffer.from(supplied);
-  if (!expected || !/^Bearer\\s+/i.test(authorization) ||
+  if (!expected || !/^Bearer\s+/i.test(authorization) ||
       expectedBytes.length !== suppliedBytes.length ||
       !timingSafeEqual(expectedBytes, suppliedBytes)) {
     res.status(401).json({ error: 'Unauthorized worker request.' });
