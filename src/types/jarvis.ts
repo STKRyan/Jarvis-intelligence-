@@ -475,9 +475,294 @@ export interface JarvisBackupPayload {
   bestBankrollUsd: number;
 }
 
+export type ExecutionMode = 'PAPER' | 'REAL';
+
+export type CallCategory =
+  | 'SNIPE'
+  | 'WHALE'
+  | 'LIQUIDITY_SWEEP'
+  | 'SCALP'
+  | 'INITIAL_CALL';
+
+export type CallOutcome = 'OPEN' | 'WIN' | 'LOSS' | 'VOID';
+
+export interface TrackedCallEntry {
+  id: string;
+  category: CallCategory;
+  mode?: ExecutionMode;
+  symbol: string;
+  timeframe: MarketInterval;
+  direction: 'BUY' | 'SELL';
+  entryPrice: number;
+  targetPrice: number;
+  stopPrice: number;
+  exitPrice: number | null;
+  confidencePct: number;
+  headline: string;
+  detail: string;
+  source: string;
+  outcome: CallOutcome;
+  pnlPct: number | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface CategoryAccuracyStats {
+  category: CallCategory;
+  total: number;
+  open: number;
+  resolved: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  accuracyPct: number;
+  avgPnlPct: number;
+  ciLowPct: number;
+  ciHighPct: number;
+}
+
+export interface AccuracySummary {
+  total: number;
+  open: number;
+  resolved: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  accuracyPct: number;
+  avgPnlPct: number;
+  ciLowPct: number;
+  ciHighPct: number;
+  byCategory: Record<CallCategory, CategoryAccuracyStats>;
+}
+
+export type RiskTier = 'SAFE' | 'MODERATE' | 'RISKY';
+
+export type StrategyFilterTag = 'SNIPE' | 'FLIP' | 'SCALP';
+
+export interface UserPreferenceProfile {
+  riskTier: RiskTier;
+  allowedAssets: string[];
+  allowedStrategies: StrategyFilterTag[];
+  allowedTimeframes: MarketInterval[];
+  minConfidencePct: number;
+  minTargetPct: number;
+  maxStopPct: number;
+  minRiskReward: number;
+  minCompositeScore: number;
+  autoExecuteLoop: boolean;
+  loopIntervalSec: number;
+  eventOverlaysEnabled: boolean;
+}
+
+export interface SetupRiskScore {
+  compositeScore: number; // 0-100
+  grade: 'A+' | 'A' | 'B' | 'C' | 'SKIP';
+  tierFit: RiskTier;
+  passed: boolean;
+  recommendedStakeMultiplier: number; // e.g., 0.5x to 1.5x
+  breakdown: {
+    targetScore: number; // 0-100
+    stopScore: number; // 0-100
+    confidenceScore: number; // 0-100
+    riskRewardScore: number; // 0-100
+  };
+  reasons: string[];
+}
+
+export interface InitialCallMeterState {
+  buyPct: number;
+  sellPct: number;
+  holdPct: number;
+  verdict: 'BUY' | 'SELL' | 'HOLD';
+  intentionalDirection: 'UP' | 'DOWN';
+  convictionLabel: string;
+  strengthLabel: string;
+  snipePct: number;
+  flipPct: number;
+  fullFlipPct: number;
+  scalpPct: number;
+}
+
+export interface StrategySetupCandidate {
+  id: string;
+  symbol: string;
+  timeframe: MarketInterval;
+  strategy: StrategyFilterTag;
+  direction: 'BUY' | 'SELL';
+  price: number;
+  targetPct: number;
+  stopPct: number;
+  riskReward: number;
+  confidencePct: number;
+  flipRiskPct: number;
+  headline: string;
+  reason: string;
+  evaluation: SetupRiskScore;
+}
+
+export interface HudOverlayEvent {
+  id: string;
+  kind: 'SWEEP' | 'FLIP' | 'REVERSAL' | 'WHALE';
+  symbol: string;
+  title: string;
+  detail: string;
+  triggeredAt: number;
+}
+
+export type ChartTimeframe = '1s' | '5s' | '15s' | '30s' | '1m' | '5m' | '15m';
+
+export interface IndicatorToggles {
+  ema9: boolean;
+  ema21: boolean;
+  sma50: boolean;
+  vwap: boolean;
+  bollinger: boolean;
+  volume: boolean;
+  rsi: boolean;
+  crsi: boolean;
+  sr: boolean;
+  patterns: boolean;
+  macd: boolean;
+  signals: boolean;
+}
+
+export type ParlayFactorId = 'TREND_EMA' | 'MOMENTUM_RSI' | 'ORDERBOOK' | 'KINGS_5C' | 'SWEEP_VOL';
+
+export interface ParlayFactorStats {
+  weight: number; // Adaptive weight (0.05..0.55), normalized to sum 1.0
+  correct: number;
+  total: number;
+  lastDelta: number;
+}
+
+export interface ParlayBrainState {
+  epoch: number;
+  totalResolved: number;
+  wins: number;
+  losses: number;
+  brierSum: number;
+  learningRate: number;
+  factors: Record<ParlayFactorId, ParlayFactorStats>;
+  lastUpdatedAt: number;
+}
+
+export interface ParlayLeg {
+  id: string;
+  symbol: string;
+  timeframe: MarketInterval;
+  direction: 'UP' | 'DOWN';
+  entryPrice: number;
+  exitPrice: number | null;
+  probabilityPct: number;
+  impliedMultiplier: number;
+  isEdgeBooster: boolean;
+  factorSignals: Record<ParlayFactorId, 'UP' | 'DOWN'>;
+  rationale: string;
+  status: 'OPEN' | 'WIN' | 'LOSS' | 'VOID';
+}
+
+export interface ParlaySlip {
+  id: string;
+  title: string;
+  stakeCoins: number;
+  mode: ExecutionMode;
+  legs: ParlayLeg[];
+  combinedProbPct: number;
+  correlationPenaltyPct: number;
+  fairMultiplier: number;
+  potentialPayoutCoins: number;
+  edgeBoosterUsed: boolean;
+  safetyTier: 'SHIELD' | 'BALANCED' | 'BOOSTED';
+  outcome: 'OPEN' | 'WIN' | 'LOSS' | 'VOID' | 'CASHOUT';
+  settledPnlCoins?: number;
+  cashoutValueCoins?: number;
+  isDirectBet?: boolean;
+  resolutionKind?: 'FULL_PAYOUT' | 'CASHOUT' | 'LOSS' | 'VOID';
+  xpAwarded: number;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface PromoCodeEntry {
+  id: string;
+  code: string;
+  discountPct: number; // 0..90% preview discount on subscription tiers
+  bonusCoins: number; // Instant Arcade Coins reward on redeem
+  maxUses: number;
+  uses: number;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface RiskTierTuningMetrics {
+  tier: RiskTier;
+  wins: number;
+  losses: number;
+  netPnlPct: number;
+  minConfidencePct: number;
+  tpMultiplier: number;
+  slMultiplier: number;
+  volatilityCeilingPct: number;
+  lastTunedAt: number;
+}
+
+export interface AdaptiveRiskTunerState {
+  epoch: number;
+  stressTestEnabled: boolean;
+  totalAdapted: number;
+  tiers: Record<RiskTier, RiskTierTuningMetrics>;
+  lastDirectiveLabel: string;
+}
+
+export interface ArcadeProfileState {
+  arcadeCoins: number;
+  xp: number;
+  currentStreak: number;
+  bestStreak: number;
+  slipsPlayed: number;
+  slipsWon: number;
+  chartSignalsTested: number;
+  unlockedBadges: string[];
+  dailyClaimedDate: string | null;
+  waitlistEmail: string | null;
+  activePromoCode?: string | null;
+  activeDiscountPct?: number;
+}
+
+export interface PublicChannelAlert {
+  id: string;
+  kind: 'SIGNAL' | 'WHALE' | 'SWEEP' | 'SNIPE' | 'ANNOUNCEMENT' | 'SYSTEM';
+  author: string;
+  symbol?: string;
+  timeframe?: MarketInterval;
+  direction?: 'BUY' | 'SELL' | 'HOLD';
+  confidencePct?: number;
+  text: string;
+  timestamp: number;
+}
+
+export interface CopilotSignalEvent {
+  id: string;
+  symbol: string;
+  timeframe: MarketInterval;
+  direction: 'BUY' | 'SELL' | 'HOLD';
+  confidencePct: number;
+  entryNote: string;
+  stopLossNote: string;
+  takeProfitNote: string;
+  rationale: string;
+  source: 'SCREEN_VISION' | 'VOICE_LIVE';
+  timestamp: number;
+}
+
 export type ActiveTab =
   | 'overview'
+  | 'initial-calls'
+  | 'strategies'
+  | 'parlays'
+  | 'accuracy'
   | 'arena'
+  | 'pro'
   | 'live5m'
   | 'live15m'
   | 'terminal'

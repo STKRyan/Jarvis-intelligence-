@@ -14,8 +14,8 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({ bids, asks, metr
   const imbalancePct = metrics ? Math.round(((metrics.imbalanceRatio + 1) / 2) * 100) : 50;
 
   return (
-    <div className="flex flex-col h-full rounded-lg border border-white/[0.07] bg-[#0F1318]">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+    <div className="hud-glass hud-corner-frame flex flex-col h-full rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between border-b border-[#00D4FF]/15 px-4 py-3">
         <div>
           <h3 className="font-display text-sm font-semibold text-slate-100">Order Book Depth</h3>
           <p className="mt-0.5 text-xs text-slate-400">

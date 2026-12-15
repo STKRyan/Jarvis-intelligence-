@@ -6,14 +6,15 @@
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-obsidian: #050507;
-  --color-surface: #0c0c11;
-  --color-surface-elevated: #14141c;
+  --color-obsidian: #040508;
+  --color-surface: #0a0c12;
+  --color-surface-elevated: #11141e;
   --color-crimson: #ff2a4d;
   --color-crimson-soft: #ff5c77;
   --color-neon-buy: #00f090;
   --color-neon-sell: #ff2a4d;
   --color-neon-snipe: #00d4ff;
+  --color-neon-whale: #b388ff;
   --color-neon-scalp: #ffb800;
   --color-neon-flip: #ff6a00;
 }
@@ -21,13 +22,16 @@
 @layer base {
   html,
   body {
-    background-color: #050507;
+    background-color: #040508;
     background-image:
-      radial-gradient(ellipse 75% 42% at 50% -12%, rgba(255, 42, 77, 0.16), transparent 64%),
-      radial-gradient(ellipse 55% 36% at 92% 18%, rgba(0, 212, 255, 0.06), transparent 62%),
-      radial-gradient(ellipse 50% 35% at 8% 82%, rgba(255, 42, 77, 0.08), transparent 60%);
+      linear-gradient(rgba(0, 212, 255, 0.024) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0, 212, 255, 0.024) 1px, transparent 1px),
+      radial-gradient(ellipse 75% 42% at 50% -14%, rgba(255, 42, 77, 0.2), transparent 62%),
+      radial-gradient(ellipse 58% 40% at 94% 12%, rgba(0, 212, 255, 0.14), transparent 60%),
+      radial-gradient(ellipse 48% 36% at 6% 85%, rgba(0, 240, 144, 0.08), transparent 58%);
+    background-size: 42px 42px, 42px 42px, 100% 100%, 100% 100%, 100% 100%;
     background-attachment: fixed;
-    color: #f4f6fa;
+    color: #f4f7fc;
     font-family: "Plus Jakarta Sans", system-ui, sans-serif;
     letter-spacing: 0.005em;
   }
@@ -45,41 +49,127 @@
   }
 }
 
-/* Futuristic Obsidian + Crimson Neon Glass Surfaces */
-.obsidian-panel {
-  background: linear-gradient(180deg, rgba(20, 20, 28, 0.94) 0%, rgba(10, 10, 14, 0.97) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px -20px rgba(0, 0, 0, 0.92);
+/* Futuristic Obsidian + Sharper Neon Glassmorphism HUD Surfaces */
+.obsidian-panel,
+.hud-glass {
+  background: linear-gradient(155deg, rgba(16, 20, 31, 0.72) 0%, rgba(8, 10, 16, 0.84) 100%);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid rgba(148, 184, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 rgba(0, 212, 255, 0.06),
+    0 18px 42px -22px rgba(0, 0, 0, 0.94);
+}
+
+.hud-glass-cyan {
+  background: linear-gradient(155deg, rgba(8, 30, 44, 0.74) 0%, rgba(7, 10, 16, 0.88) 100%);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(0, 212, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(0, 212, 255, 0.28),
+    0 0 32px -14px rgba(0, 212, 255, 0.42);
+}
+
+.hud-glass-violet {
+  background: linear-gradient(155deg, rgba(31, 18, 52, 0.72) 0%, rgba(8, 10, 16, 0.88) 100%);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(179, 136, 255, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(179, 136, 255, 0.28),
+    0 0 32px -14px rgba(179, 136, 255, 0.42);
+}
+
+.hud-glass-amber {
+  background: linear-gradient(155deg, rgba(44, 30, 8, 0.72) 0%, rgba(8, 10, 16, 0.88) 100%);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(255, 184, 0, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 184, 0, 0.28),
+    0 0 32px -14px rgba(255, 184, 0, 0.38);
 }
 
 .neon-crimson-panel {
-  background: linear-gradient(160deg, rgba(44, 11, 20, 0.62) 0%, rgba(10, 10, 14, 0.98) 60%);
-  border: 1px solid rgba(255, 42, 77, 0.42);
-  box-shadow: inset 0 1px 0 rgba(255, 92, 119, 0.24), 0 0 38px -18px rgba(255, 42, 77, 0.48);
+  background: linear-gradient(155deg, rgba(48, 10, 22, 0.68) 0%, rgba(8, 9, 15, 0.88) 62%);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(255, 42, 77, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 108, 134, 0.32),
+    0 0 42px -16px rgba(255, 42, 77, 0.56);
 }
 
 .obsidian-spotlight-buy {
-  background: linear-gradient(160deg, rgba(6, 46, 32, 0.66) 0%, rgba(9, 10, 14, 0.98) 58%);
-  border: 1px solid rgba(0, 240, 144, 0.48);
-  box-shadow: inset 0 1px 0 rgba(0, 240, 144, 0.28), 0 0 46px -18px rgba(0, 240, 144, 0.48);
+  background: linear-gradient(155deg, rgba(6, 52, 36, 0.72) 0%, rgba(7, 10, 15, 0.9) 58%);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(0, 240, 144, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(0, 240, 144, 0.36),
+    0 0 48px -16px rgba(0, 240, 144, 0.55);
 }
 
 .obsidian-spotlight-sell {
-  background: linear-gradient(160deg, rgba(58, 10, 22, 0.72) 0%, rgba(9, 10, 14, 0.98) 58%);
-  border: 1px solid rgba(255, 42, 77, 0.52);
-  box-shadow: inset 0 1px 0 rgba(255, 92, 119, 0.28), 0 0 46px -18px rgba(255, 42, 77, 0.52);
+  background: linear-gradient(155deg, rgba(62, 10, 24, 0.76) 0%, rgba(7, 10, 15, 0.9) 58%);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(255, 42, 77, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 108, 134, 0.34),
+    0 0 48px -16px rgba(255, 42, 77, 0.58);
 }
 
 .obsidian-spotlight-snipe {
-  background: linear-gradient(160deg, rgba(8, 38, 54, 0.68) 0%, rgba(9, 10, 14, 0.98) 60%);
-  border: 1px solid rgba(0, 212, 255, 0.55);
-  box-shadow: inset 0 1px 0 rgba(0, 212, 255, 0.3), 0 0 50px -18px rgba(0, 212, 255, 0.52);
+  background: linear-gradient(155deg, rgba(6, 42, 62, 0.74) 0%, rgba(7, 10, 15, 0.9) 60%);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(0, 212, 255, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(0, 212, 255, 0.38),
+    0 0 54px -16px rgba(0, 212, 255, 0.62);
 }
 
 .obsidian-spotlight-flip {
-  background: linear-gradient(160deg, rgba(68, 22, 8, 0.78) 0%, rgba(12, 10, 14, 0.98) 62%);
-  border: 1px solid rgba(255, 106, 0, 0.65);
-  box-shadow: inset 0 1px 0 rgba(255, 148, 77, 0.32), 0 0 52px -16px rgba(255, 106, 0, 0.55);
+  background: linear-gradient(155deg, rgba(72, 22, 6, 0.8) 0%, rgba(10, 9, 14, 0.92) 62%);
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(255, 106, 0, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 156, 86, 0.36),
+    0 0 54px -14px rgba(255, 106, 0, 0.62);
+}
+
+.hud-corner-frame {
+  position: relative;
+}
+
+.hud-corner-frame::before,
+.hud-corner-frame::after {
+  content: "";
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+  border-color: rgba(0, 212, 255, 0.65);
+}
+
+.hud-corner-frame::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid rgba(0, 212, 255, 0.75);
+  border-left: 2px solid rgba(0, 212, 255, 0.75);
+  border-top-left-radius: 6px;
+}
+
+.hud-corner-frame::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid rgba(255, 42, 77, 0.75);
+  border-right: 2px solid rgba(255, 42, 77, 0.75);
+  border-bottom-right-radius: 6px;
 }
 
 @keyframes subtleScan {
@@ -88,10 +178,10 @@
     opacity: 0;
   }
   20% {
-    opacity: 0.85;
+    opacity: 0.9;
   }
   80% {
-    opacity: 0.85;
+    opacity: 0.9;
   }
   100% {
     transform: translateX(100%);
@@ -100,7 +190,7 @@
 }
 
 .signal-scan-line {
-  animation: subtleScan 2.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: subtleScan 2.3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 @keyframes neonPulse {
@@ -108,15 +198,28 @@
     opacity: 1;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.42;
   }
 }
 
 .neon-dot-pulse {
-  animation: neonPulse 1.4s ease-in-out infinite;
+  animation: neonPulse 1.3s ease-in-out infinite;
 }
 
-/* Precision thin crimson-tinted scrollbars */
+@keyframes voiceWaveBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-bar-idle {
+  animation: voiceWaveBar 1.8s ease-in-out infinite;
+}
+
+/* Precision thin cyan/crimson-tinted scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -127,12 +230,145 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 42, 77, 0.28);
+  background: linear-gradient(180deg, rgba(0, 212, 255, 0.35), rgba(255, 42, 77, 0.38));
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 42, 77, 0.65);
+  background: linear-gradient(180deg, rgba(0, 212, 255, 0.72), rgba(255, 42, 77, 0.72));
+}
+
+@keyframes ambientGridDrift {
+  0% {
+    background-position: 0 0, 0 0;
+  }
+  100% {
+    background-position: 56px 56px, 56px 56px;
+  }
+}
+
+.hud-ambient-grid {
+  background-image:
+    linear-gradient(rgba(0, 212, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 212, 255, 0.032) 1px, transparent 1px);
+  background-size: 56px 56px;
+  animation: ambientGridDrift 28s linear infinite;
+}
+
+@keyframes hudSweepBeam {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+
+.hud-sweep-beam {
+  animation: hudSweepBeam 1.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hudShockwave {
+  0% {
+    transform: scale(0.3);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.hud-shockwave {
+  animation: hudShockwave 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hudBannerEnter {
+  0% {
+    transform: translate(-50%, -18px);
+    opacity: 0;
+  }
+  15% {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+  85% {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -12px);
+    opacity: 0;
+  }
+}
+
+.hud-event-banner {
+  animation: hudBannerEnter 4.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hudPolarityFlip {
+  0% {
+    transform: perspective(1200px) rotateY(0deg) scale(0.7);
+    opacity: 0;
+  }
+  25% {
+    transform: perspective(1200px) rotateY(180deg) scale(1.06);
+    opacity: 0.72;
+  }
+  55% {
+    transform: perspective(1200px) rotateY(360deg) scale(1);
+    opacity: 0.65;
+  }
+  100% {
+    transform: perspective(1200px) rotateY(540deg) scale(1.18);
+    opacity: 0;
+  }
+}
+
+.hud-polarity-flip {
+  animation: hudPolarityFlip 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hudWhaleGlide {
+  0% {
+    transform: translate(-35%, -50%) scale(0.92);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.52;
+  }
+  75% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate(115%, -50%) scale(1.08);
+    opacity: 0;
+  }
+}
+
+.hud-whale-glide {
+  animation: hudWhaleGlide 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes coreSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.core-spin-slow {
+  animation: coreSpinSlow 24s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

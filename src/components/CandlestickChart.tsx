@@ -57,7 +57,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const priceH = size.height - padTop - padBottom - volH - 12;
 
     // Background
-    ctx.fillStyle = '#0F1318';
+    ctx.fillStyle = '#070A11';
     ctx.fillRect(0, 0, size.width, size.height);
 
     const visible = candles.slice(-55);
@@ -293,9 +293,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative w-full overflow-hidden rounded-lg bg-[#0F1318]">
+    <div ref={containerRef} className="hud-glass relative w-full overflow-hidden rounded-xl">
       {activeCandle && (
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#00D4FF]/15 bg-black/25 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-3">
             <span className="font-display text-sm font-semibold text-slate-100">
               {symbol}/USDT

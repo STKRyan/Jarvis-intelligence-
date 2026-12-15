@@ -13,13 +13,20 @@ import {
 import {
   BotConfig,
   ConsensusEvaluation,
+  ExecutionMode,
   MarketInterval,
   MarketPrice,
   PaperTrade,
   PlayByPlayEvent,
   PredictionMarketRow,
+  RiskTier,
+  SetupRiskScore,
+  StrategyFilterTag,
+  TRACKED_MARKETS,
+  UserPreferenceProfile,
 } from '../types/jarvis';
 import { computePerformanceMetrics, formatCountdown, formatPriceRaw, formatUsd, getRoundCountdown } from '../lib/marketEngine';
+import { RISK_TIER_PRESETS, applyRiskTierPreset } from '../lib/riskMiddleware';
 
 interface LiveTraderArenaProps {
   timeframe: MarketInterval;
@@ -42,6 +49,17 @@ interface LiveTraderArenaProps {
   onFlipTrade: (tf: MarketInterval, id: string) => void;
   onCloseTrade: (tf: MarketInterval, id: string) => void;
   onQuickTrade: (tf: MarketInterval, dir: 'LONG' | 'SHORT', strat: 'SCALP' | 'SNIPE') => void;
+  userPrefs: UserPreferenceProfile;
+  activeRiskScore: SetupRiskScore;
+  onUpdatePrefs: (next: UserPreferenceProfile) => void;
+  executionMode: ExecutionMode;
+  onChangeExecutionMode: (mode: ExecutionMode) => void;
+  safeVaultUsd: number;
+  onDepositVault: (amount: number) => void;
+  onWithdrawVault: (amount: number) => void;
+  gateBypass: boolean;
+  onToggleGateBypass: () => void;
+  onManualRealCall: (dir: 'UP' | 'DOWN') => void;
 }
 
 const COIN_COLORS: Record<string, string> = {
@@ -86,8 +104,19 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
   onFlipTrade,
   onCloseTrade,
   onQuickTrade,
+  userPrefs,
+  activeRiskScore,
+  onUpdatePrefs,
+  executionMode,
+  onChangeExecutionMode,
+  safeVaultUsd,
+  onDepositVault,
+  onWithdrawVault,
+  gateBypass,
+  onToggleGateBypass,
+  onManualRealCall,
 }) => {
-  const [arenaMode, setArenaMode] = useState<'paper' | 'live'>('paper');
+  const [vaultAmountInput, setVaultAmountInput] = useState('50');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const cash = timeframe === '15m' ? cash15m : cash5m;
@@ -95,6 +124,15 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
   const openTrades = trades.filter((t) => t.status === 'OPEN');
   const closedTrades = trades.filter((t) => t.status !== 'OPEN');
   const stats = computePerformanceMetrics(trades);
+  const combinedTrades = [...trades5m, ...trades15m];
+  const combinedStats = computePerformanceMetrics(combinedTrades);
+  const combinedNetPnl = combinedTrades
+    .filter((t) => t.status !== 'OPEN')
+    .reduce((acc, t) => acc + t.pnlUsd, 0);
+  const gateTarget = 200;
+  const gateProgressPct = Math.min(100, (combinedStats.n / gateTarget) * 100);
+  const gatePassed = combinedStats.n >= gateTarget && combinedStats.expectancyUsd > 0;
+  const botRealUnlocked = gatePassed || gateBypass;
   const timer = getRoundCountdown(timeframe, nowMs);
   const preds = timeframe === '15m' ? prediction15m : prediction5m;
 
@@ -358,20 +396,20 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setArenaMode('paper')}
+              onClick={() => onChangeExecutionMode('PAPER')}
               className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
-                arenaMode === 'paper'
+                executionMode === 'PAPER'
                   ? 'bg-[#00F090] text-black'
                   : 'border border-white/[0.14] bg-black/40 text-slate-300'
               }`}
             >
-              Paper Arena
+              Paper Mode
             </button>
             <button
               type="button"
-              onClick={() => setArenaMode('live')}
+              onClick={() => onChangeExecutionMode('REAL')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors ${
-                arenaMode === 'live'
+                executionMode === 'REAL'
                   ? 'bg-[#FF2A4D] text-white'
                   : 'border border-[#FF2A4D]/40 bg-black/40 text-[#FF5C77]'
               }`}
@@ -396,18 +434,257 @@ export const LiveTraderArena: React.FC<LiveTraderArenaProps> = ({
           </div>
         </div>
 
-        {/* Real-Money Safety Gate Banner when user taps Real Money tab */}
-        {arenaMode === 'live' && (
-          <div className="mt-4 rounded-lg border border-[#FF2A4D]/55 bg-black/65 p-4 text-xs space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-[#FF2A4D]">REAL-MONEY LIVE EXECUTION: LOCKED</span>
-              <span className="font-mono text-slate-300">Verified n={stats.n}/200</span>
+        {/* 200-Call Paper Gate + Safe Vault & Manual Real Up/Down */}
+        <div className="mt-4 grid gap-3 lg:grid-cols-12">
+          <div className="lg:col-span-7 rounded-lg border border-white/[0.09] bg-black/55 p-4 text-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono font-bold text-slate-200">
+                200-Call Paper Gate ({combinedStats.n} / {gateTarget} resolved)
+              </span>
+              <span
+                className="font-mono font-semibold"
+                style={{
+                  color: botRealUnlocked
+                    ? '#00F090'
+                    : executionMode === 'REAL'
+                    ? '#FF2A4D'
+                    : '#00D4FF',
+                }}
+              >
+                {gatePassed
+                  ? 'QUALIFIED (SIMULATED LEDGER)'
+                  : gateBypass
+                  ? 'BYPASS ACTIVE (LEDGER ONLY)'
+                  : executionMode === 'REAL'
+                  ? 'AUTO-BOT LOCKED'
+                  : `${Math.max(0, gateTarget - combinedStats.n)} calls remaining`}
+              </span>
             </div>
-            <p className="text-slate-300 leading-relaxed">
-              This app does not transmit real-money exchange orders yet — it never fakes real fills. To protect your capital, live execution stays locked until you connect verified exchange/prediction API keys, complete n ≥ 200 out-of-sample paper trades with positive net expectancy after fees, and manually arm the kill-switch.
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.09]">
+              <div
+                className="h-full transition-all duration-500"
+                style={{
+                  width: `${Math.max(2, gateProgressPct)}%`,
+                  background: botRealUnlocked
+                    ? '#00F090'
+                    : 'linear-gradient(90deg, #00D4FF, #B388FF, #FF2A4D)',
+                }}
+              />
+            </div>
+            <p className="text-slate-400 leading-relaxed">
+              Real Money mode, Safe Vault deposits, and the bypass switch operate inside your local simulated ledger only — live exchange API keys and real-money routing are not connected.
             </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="font-mono text-[11px] text-slate-300">
+                Paper Win Rate: {combinedStats.n > 0 ? `${combinedStats.winRate.toFixed(1)}%` : '—'} · Net P&amp;L:{' '}
+                {combinedNetPnl >= 0 ? '+' : ''}
+                {formatUsd(combinedNetPnl)}
+              </span>
+              <button
+                type="button"
+                onClick={onToggleGateBypass}
+                className={`rounded-lg border px-3 py-1.5 font-mono text-[11px] font-semibold transition-colors ${
+                  gateBypass
+                    ? 'border-[#FFB800]/70 bg-[#FFB800]/15 text-[#FFD36B]'
+                    : 'border-white/[0.14] bg-black/50 text-slate-300 hover:border-[#FFB800]/50'
+                }`}
+              >
+                {gateBypass ? 'Disable Manual Bypass' : 'Manual Bypass Override'}
+              </button>
+            </div>
           </div>
-        )}
+
+          {/* Safe Vault & Manual Real Up/Down Calls */}
+          <div className="lg:col-span-5 rounded-lg border border-[#FF2A4D]/30 bg-black/55 p-4 text-xs space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-mono font-bold text-[#FF5C77]">Safe Vault (Simulated Ledger)</p>
+                <p className="text-[11px] text-slate-400">
+                  Instant ledger deposit · Bot spend locked behind 200-call gate
+                </p>
+              </div>
+              <p className="font-mono text-xl font-bold tabular-nums text-[#00F090]">
+                {formatUsd(safeVaultUsd)}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[20, 50, 100].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => onDepositVault(amt)}
+                  className="rounded border border-[#00F090]/35 bg-[#00F090]/10 px-2.5 py-1 font-mono text-[11px] font-bold text-[#00F090] hover:bg-[#00F090]/20"
+                >
+                  +${amt}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                step={5}
+                value={vaultAmountInput}
+                onChange={(e) => setVaultAmountInput(e.target.value)}
+                aria-label="Vault amount"
+                className="w-20 rounded border border-white/[0.12] bg-black/70 px-2 py-1 font-mono text-[11px] text-white focus:border-[#00D4FF] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => onDepositVault(Math.max(1, Number(vaultAmountInput) || 20))}
+                className="rounded border border-[#00D4FF]/45 bg-[#00D4FF]/15 px-2.5 py-1 font-mono text-[11px] font-bold text-[#7CE8FF]"
+              >
+                Deposit
+              </button>
+              <button
+                type="button"
+                onClick={() => onWithdrawVault(Math.max(1, Number(vaultAmountInput) || 20))}
+                className="rounded border border-white/[0.15] bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-slate-300 hover:text-white"
+              >
+                Withdraw
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/[0.07]">
+              <button
+                type="button"
+                onClick={() => onManualRealCall('UP')}
+                className="rounded-lg bg-[#00F090] py-2 font-mono text-xs font-bold text-[#040508] hover:brightness-110"
+              >
+                Manual Real Up ({activeSymbol})
+              </button>
+              <button
+                type="button"
+                onClick={() => onManualRealCall('DOWN')}
+                className="rounded-lg bg-[#FF2A4D] py-2 font-mono text-xs font-bold text-white hover:brightness-110"
+              >
+                Manual Real Down ({activeSymbol})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Persistent Always-On Loop & Configurable Asset / Strategy / Risk Filters */}
+        <div className="mt-4 rounded-lg border border-[#00D4FF]/25 bg-black/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono font-bold text-[#00D4FF]">
+                Always-On Execution Loop
+              </span>
+              <span className="font-mono text-[11px] text-slate-400">
+                Active score:{' '}
+                <strong style={{ color: activeRiskScore.passed ? '#00F090' : '#FF2A4D' }}>
+                  {activeRiskScore.compositeScore}/100 ({activeRiskScore.grade})
+                </strong>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={userPrefs.loopIntervalSec}
+                onChange={(e) =>
+                  onUpdatePrefs({ ...userPrefs, loopIntervalSec: Number(e.target.value) })
+                }
+                aria-label="Loop interval"
+                className="rounded-lg border border-white/[0.12] bg-black/70 px-2.5 py-1.5 font-mono text-xs text-slate-200 focus:border-[#00D4FF] focus:outline-none"
+              >
+                <option value={15}>Every 15s</option>
+                <option value={30}>Every 30s</option>
+                <option value={60}>Every 60s</option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdatePrefs({ ...userPrefs, autoExecuteLoop: !userPrefs.autoExecuteLoop })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                  userPrefs.autoExecuteLoop
+                    ? 'bg-[#FF2A4D] text-white'
+                    : 'bg-[#00F090] text-[#040508] hover:brightness-110'
+                }`}
+              >
+                {userPrefs.autoExecuteLoop ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                <span>{userPrefs.autoExecuteLoop ? 'Pause Loop' : 'Start Always-On Loop'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 pt-1 lg:grid-cols-12 text-xs">
+            <div className="lg:col-span-5 flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] text-slate-400 mr-1">Assets</span>
+              {TRACKED_MARKETS.map((m) => {
+                const active = userPrefs.allowedAssets.includes(m.symbol);
+                return (
+                  <button
+                    key={m.symbol}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? userPrefs.allowedAssets.filter((s) => s !== m.symbol)
+                        : [...userPrefs.allowedAssets, m.symbol];
+                      if (next.length > 0) onUpdatePrefs({ ...userPrefs, allowedAssets: next });
+                    }}
+                    className={`rounded border px-2 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-[#00D4FF]/60 bg-[#00D4FF]/15 text-[#7CE8FF]'
+                        : 'border-white/[0.08] text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    {m.symbol}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-4 flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] text-slate-400 mr-1">Strategies</span>
+              {(['SNIPE', 'FLIP', 'SCALP'] as StrategyFilterTag[]).map((s) => {
+                const active = userPrefs.allowedStrategies.includes(s);
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? userPrefs.allowedStrategies.filter((x) => x !== s)
+                        : [...userPrefs.allowedStrategies, s];
+                      if (next.length > 0) onUpdatePrefs({ ...userPrefs, allowedStrategies: next });
+                    }}
+                    className={`rounded border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-[#FFB800]/65 bg-[#FFB800]/15 text-[#FFD36B]'
+                        : 'border-white/[0.08] text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    {s}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-3 flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] text-slate-400 mr-1">Risk</span>
+              {(['SAFE', 'MODERATE', 'RISKY'] as RiskTier[]).map((tier) => {
+                const preset = RISK_TIER_PRESETS[tier];
+                const active = userPrefs.riskTier === tier;
+                return (
+                  <button
+                    key={tier}
+                    type="button"
+                    onClick={() => onUpdatePrefs(applyRiskTierPreset(userPrefs, tier))}
+                    className={`rounded border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'bg-black/75 text-white'
+                        : 'border-white/[0.08] text-slate-500 hover:text-slate-300'
+                    }`}
+                    style={active ? { borderColor: preset.accentHex, color: preset.accentHex } : undefined}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         {/* HUD Scoreboard Strip */}
         <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 font-mono tabular-nums">

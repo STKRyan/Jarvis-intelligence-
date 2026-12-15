@@ -6,6 +6,7 @@ import {
   PaperTrade,
   PriceAlert,
   SkipDecisionLog,
+  UserPreferenceProfile,
   VaultSecurityConfig,
 } from '../types/jarvis';
 
@@ -31,6 +32,16 @@ const STORAGE_KEYS = {
   playByPlay: 'jarvis_enterprises_play_by_play_v5',
   autoBestMarket: 'jarvis_enterprises_auto_best_market_v3',
   historicalVotes: 'jarvis_enterprises_historical_votes_v3',
+  trackedCalls: 'jarvis_enterprises_tracked_calls_v1',
+  userPreferences: 'jarvis_enterprises_user_prefs_v1',
+  executionMode: 'jarvis_enterprises_exec_mode_v1',
+  safeVaultBalance: 'jarvis_enterprises_safe_vault_usd_v1',
+  gateBypass: 'jarvis_enterprises_gate_bypass_v1',
+  parlaySlips: 'jarvis_enterprises_parlay_slips_v1',
+  parlayBrain: 'jarvis_enterprises_parlay_brain_v1',
+  arcadeProfile: 'jarvis_enterprises_arcade_profile_v1',
+  promoCodes: 'jarvis_enterprises_promo_codes_v1',
+  adaptiveTuner: 'jarvis_enterprises_adaptive_tuner_v1',
 };
 
 // Default holdings across the 7 intended markets (BTC prioritized)
@@ -95,6 +106,21 @@ export const DEFAULT_VAULT_CONFIG: VaultSecurityConfig = {
   pinHash: null,
   credentialId: null,
   biometricLabel: null,
+};
+
+export const DEFAULT_USER_PREFERENCES: UserPreferenceProfile = {
+  riskTier: 'MODERATE',
+  allowedAssets: ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE'],
+  allowedStrategies: ['SNIPE', 'FLIP', 'SCALP'],
+  allowedTimeframes: ['5m', '15m'],
+  minConfidencePct: 58,
+  minTargetPct: 0.9,
+  maxStopPct: 1.5,
+  minRiskReward: 1.4,
+  minCompositeScore: 60,
+  autoExecuteLoop: false,
+  loopIntervalSec: 30,
+  eventOverlaysEnabled: true,
 };
 
 export function loadJson<T>(key: string, fallback: T): T {
