@@ -77,7 +77,10 @@ export class PaperLedgerStore {
           snapshot JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
-      `).then(() => undefined).catch((error) => {
+      `).then(() => this.pool!.query(`
+        CREATE INDEX IF NOT EXISTS jarvis_paper_ledgers_updated_at_idx
+          ON jarvis_paper_ledgers (updated_at DESC)
+      `)).then(() => undefined).catch((error) => {
         this.initialized = null;
         throw error;
       });

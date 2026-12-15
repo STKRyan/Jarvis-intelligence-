@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateProfitOnlyAllocation } from '../src/lib/profitBankroll.ts';
+import {
+  isValidInstallationId,
+  validatePaperLedgerSnapshot,
+} from '../src/server/paper-ledger-store.ts';
 
 test('halts when equity equals protected principal', () => {
   const result = calculateProfitOnlyAllocation({
@@ -41,4 +45,25 @@ test('never allocates more than the available realized profit', () => {
     allocationPct: 0.05,
   });
   assert.equal(result.stakeUsd, 1);
+});
+
+test('accepts UUID installation identifiers and rejects malformed values', () => {
+  assert.equal(isValidInstallationId('87ca4c91-c3fd-4ca7-9ca8-a9e0261b4791'), true);
+  assert.equal(isValidInstallationId('../ledger'), false);
+  assert.equal(isValidInstallationId(null), false);
+});
+
+test('validates ledger snapshots and rejects invalid balances or oversized histories', () => {
+  const validSnapshot = {
+    trades5m: [],
+    trades15m: [],
+    cash5m: 20,
+    cash15m: 20,
+  };
+  assert.equal(validatePaperLedgerSnapshot(validSnapshot), true);
+  assert.equal(validatePaperLedgerSnapshot({ ...validSnapshot, cash5m: -1 }), false);
+  assert.equal(
+    validatePaperLedgerSnapshot({ ...validSnapshot, trades5m: Array(1001).fill({}) }),
+    false,
+  );
 });
