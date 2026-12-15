@@ -325,7 +325,6 @@ export interface BotConfig {
   startingBankrollUsd: number;
   targetBankrollUsd: number;
   preferredStakeUsd: number; // $1–$10 default preferred range
-  profitOnlyAllocationPct?: number; // Profit-only position allocation, constrained to 2–5%
   roundTripFeePct: number; // e.g., 0.10%
   slippagePct: number; // e.g., 0.05%
   maxDailyLossPct: number;
