@@ -74,8 +74,10 @@ app.use(express.json({
 }));
 
 // Shared Gemini client (uses gemini-4-hydrogen with ThinkingLevel.HIGH)
+const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || '';
+
 const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: geminiApiKey,
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
@@ -85,7 +87,7 @@ const ai = new GoogleGenAI({
 
 // Dedicated v1beta client required for TTS speechMetadata / speechConfig
 const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: geminiApiKey,
   apiVersion: 'v1beta',
   httpOptions: {
     headers: {
@@ -391,12 +393,18 @@ httpServer.on('upgrade', (request, socket, head) => {
 
 marketDataHub.on('snapshot', (snapshot) => {
   const frame = JSON.stringify({ type: 'market-snapshot', timestamp: snapshot.timestamp, snapshot });
-  for (const client of marketWss.clients) if (client.readyState === WebSocket.OPEN) client.send(frame);
+  for (const client of marketWss.clients) {
+    // Drop stale market frames for slow consumers instead of growing memory without bound.
+    if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 512 * 1024) client.send(frame);
+  }
 });
 
 marketDataHub.on('ticker', (prices) => {
   const frame = JSON.stringify({ type: 'market-ticker', source: 'binance', timestamp: Date.now(), prices });
-  for (const client of marketWss.clients) if (client.readyState === WebSocket.OPEN) client.send(frame);
+  for (const client of marketWss.clients) {
+    // Drop stale market frames for slow consumers instead of growing memory without bound.
+    if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 512 * 1024) client.send(frame);
+  }
 });
 
 async function publishMarketDiscordBoard() {
@@ -1612,7 +1620,7 @@ app.get('/api/prediction/live', async (req: Request, res: Response) => {
 // ---------- Jarvis Enterprises 3-Brain + King's 5C Independent Audit ----------
 
 app.post('/api/jarvis/analyze', async (req: Request, res: Response) => {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiApiKey) {
     res.status(503).json({
       error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
     });
@@ -1804,7 +1812,7 @@ app.post('/api/jarvis/analyze', async (req: Request, res: Response) => {
 
 app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
   if (!authorizeOptionalJarvisWorker(req, res)) return;
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiApiKey) {
     res.status(503).json({ error: 'Jarvis speech transcription is not configured.' });
     return;
   }
@@ -1837,7 +1845,7 @@ app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
 
 app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
   if (!authorizeOptionalJarvisWorker(req, res)) return;
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiApiKey) {
     res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.' });
     return;
   }
@@ -1901,7 +1909,7 @@ app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
 // ---------- Jarvis Architecture Code & Deployment Generator ----------
 
 app.post('/api/jarvis/code', async (req: Request, res: Response) => {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiApiKey) {
     res.status(503).json({
       error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
     });
@@ -1969,7 +1977,7 @@ app.post('/api/jarvis/code', async (req: Request, res: Response) => {
 
 const ttsModelCooldownUntil = new Map<string, number>();
 const ttsClipCache = new Map<string, { audioBase64: string; mimeType: string; model: string; voiceName: string }>();
-const TTS_CACHE_MAX = 60;
+const TTS_CACHE_MAX = 8;
 
 function parseRetryDelayMs(message: string): number {
   const secMatch = message.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
@@ -1992,7 +2000,7 @@ function isQuotaError(msg: string): boolean {
 
 app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
   if (!authorizeOptionalJarvisWorker(req, res)) return;
-  if (!process.env.GEMINI_API_KEY) {
+  if (!geminiApiKey) {
     res.json({
       audioBase64: null,
       fallback: 'browser',
@@ -2142,7 +2150,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    marketDataHub.start(5_000);
+    marketDataHub.start(10_000);
     console.log(`Jarvis Enterprises 3.0 Express + canonical market WebSocket server running on port ${PORT}`);
   });
 }
