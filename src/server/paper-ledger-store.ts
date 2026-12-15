@@ -56,18 +56,6 @@ export class PaperLedgerStore {
     return Boolean(this.pool);
   }
 
-  /**
-   * Create the additive paper-ledger table during application startup so the
-   * database feature is ready before the first browser session uses it.
-   */
-  async initialize(): Promise<void> {
-    if (!this.pool) {
-      console.warn('[paper-ledger] DATABASE_URL is not configured; PostgreSQL sync is disabled.');
-      return;
-    }
-    await this.ensureTable();
-  }
-
   private async ensureTable(): Promise<void> {
     if (!this.pool) throw new Error('DATABASE_URL is not configured.');
     if (!this.initialized) {

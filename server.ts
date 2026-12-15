@@ -2115,13 +2115,6 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
 // ---------- Vite Dev Middleware / Production Static Hosting ----------
 
 async function startServer() {
-  // Initialize the additive paper ledger schema on the existing database. Failure
-  // is logged but does not prevent the dashboard from rendering with local backup.
-  void paperLedgerStore.initialize().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[paper-ledger] startup initialization failed; browser backup remains available:', message.slice(0, 300));
-  });
-
   // The dedicated background worker is the only Discord Gateway/voice owner.
   // This web service handles signed HTTP interactions and REST command registration only.
   void registerJarvisDiscordCommands();
