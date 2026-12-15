@@ -87,6 +87,7 @@ import {
   unlockAudioAutoplay,
   VoicePlaybackStatus,
 } from './lib/voice';
+import { calculateProfitOnlyAllocation } from './lib/profitBankroll';
 import { CandlestickChart } from './components/CandlestickChart';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { VaultLockScreen, VaultSettingsModal } from './components/VaultLockScreen';
@@ -213,6 +214,8 @@ export default function App() {
   const [cash15m, setCash15m] = useState<number>(() =>
     loadJson(STORAGE_KEYS.cash15m, DEFAULT_BOT_CONFIG.startingBankrollUsd)
   );
+  const [ledgerInstallationId, setLedgerInstallationId] = useState<string | null>(null);
+  const [ledgerSyncReady, setLedgerSyncReady] = useState(false);
   const [bestWinStreak, setBestWinStreak] = useState<number>(() =>
     loadJson(STORAGE_KEYS.streak, 0)
   );
@@ -290,6 +293,64 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.skips15m, skips15m), [skips15m]);
   useEffect(() => saveJson(STORAGE_KEYS.cash5m, cash5m), [cash5m]);
   useEffect(() => saveJson(STORAGE_KEYS.cash15m, cash15m), [cash15m]);
+
+  // Restore/merge the browser's paper ledger with its PostgreSQL-backed copy.
+  useEffect(() => {
+    let installationId = localStorage.getItem('jarvis_paper_ledger_installation_v1');
+    if (!installationId) {
+      installationId = crypto.randomUUID();
+      localStorage.setItem('jarvis_paper_ledger_installation_v1', installationId);
+    }
+    setLedgerInstallationId(installationId);
+  }, []);
+
+  useEffect(() => {
+    if (!ledgerInstallationId) return;
+    let cancelled = false;
+    void fetch(`/api/paper-ledger/${ledgerInstallationId}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Ledger restore HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((payload: { snapshot?: { trades5m?: PaperTrade[]; trades15m?: PaperTrade[]; cash5m?: number; cash15m?: number } | null }) => {
+        if (cancelled || !payload.snapshot) return;
+        const snapshot = payload.snapshot;
+        const mergeTrades = (local: PaperTrade[], remote: PaperTrade[]) => {
+          const byId = new Map<string, PaperTrade>();
+          for (const trade of [...remote, ...local]) byId.set(trade.id, trade);
+          return [...byId.values()].sort((a, b) => b.openedAt - a.openedAt);
+        };
+        setTrades5m((local) => mergeTrades(local, Array.isArray(snapshot.trades5m) ? snapshot.trades5m : []));
+        setTrades15m((local) => mergeTrades(local, Array.isArray(snapshot.trades15m) ? snapshot.trades15m : []));
+        setCash5m((local) => trades5m.length === 0 && Number.isFinite(snapshot.cash5m) ? Number(snapshot.cash5m) : local);
+        setCash15m((local) => trades15m.length === 0 && Number.isFinite(snapshot.cash15m) ? Number(snapshot.cash15m) : local);
+      })
+      .catch((error) => console.warn('[paper-ledger] Restore unavailable; retaining local backup.', error))
+      .finally(() => { if (!cancelled) setLedgerSyncReady(true); });
+    return () => { cancelled = true; };
+  }, [ledgerInstallationId]);
+
+  // Keep PostgreSQL current while retaining localStorage as an offline recovery copy.
+  useEffect(() => {
+    if (!ledgerSyncReady || !ledgerInstallationId) return;
+    const controller = new AbortController();
+    void fetch(`/api/paper-ledger/${ledgerInstallationId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trades5m: trades5m.slice(0, 1000),
+        trades15m: trades15m.slice(0, 1000),
+        cash5m,
+        cash15m,
+      }),
+      signal: controller.signal,
+    }).catch((error) => {
+      if (error instanceof Error && error.name !== 'AbortError') {
+        console.warn('[paper-ledger] Server sync unavailable; local backup remains active.', error);
+      }
+    });
+    return () => controller.abort();
+  }, [ledgerSyncReady, ledgerInstallationId, trades5m, trades15m, cash5m, cash15m]);
   useEffect(() => saveJson(STORAGE_KEYS.streak, bestWinStreak), [bestWinStreak]);
   useEffect(() => saveJson(STORAGE_KEYS.bestBankroll, bestBankrollUsd), [bestBankrollUsd]);
   useEffect(() => saveJson(STORAGE_KEYS.historicalVotes, historicalVotesCount), [historicalVotesCount]);
@@ -1082,7 +1143,18 @@ export default function App() {
         return;
       }
 
-      const posUsd = Math.max(1, botConfig.preferredStakeUsd);
+      const availableEquityUsd = tf === '15m' ? cash15m : cash5m;
+      const allocation = calculateProfitOnlyAllocation({
+        equityUsd: availableEquityUsd,
+        protectedPrincipalUsd: botConfig.startingBankrollUsd,
+        preferredStakeUsd: botConfig.preferredStakeUsd,
+        allocationPct: botConfig.profitOnlyAllocationPct ?? 0.02,
+      });
+      if (!allocation.allowed) {
+        pushToast(`Paper trade blocked: ${allocation.reason}`, 'warning');
+        return;
+      }
+      const posUsd = allocation.stakeUsd;
       const slPct = botConfig.stopLossPct / 100;
       const tpPct = slPct * botConfig.takeProfitRR;
       const stopLossPrice =
@@ -1141,6 +1213,8 @@ export default function App() {
       prices,
       trades5m,
       trades15m,
+      cash5m,
+      cash15m,
       botConfig,
       tech5m.regime,
       tech15m.regime,
