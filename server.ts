@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Buffer } from 'node:buffer';
+import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -16,6 +17,47 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
+
+function pcmToWavBuffer(pcm: Buffer, sampleRate = 24_000, channels = 1): Buffer {
+  if (!pcm.length || pcm.length % (channels * 2) !== 0) {
+    throw new TypeError('Gemini speech audio must be non-empty 16-bit PCM.');
+  }
+  const header = Buffer.alloc(44);
+  const bytesPerSample = 2;
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * bytesPerSample, 28);
+  header.writeUInt16LE(channels * bytesPerSample, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function authorizeOptionalJarvisWorker(req: Request, res: Response): boolean {
+  const authorization = req.get('authorization');
+  // Existing browser UI calls remain same-origin and need no worker token.
+  // Background voice-worker calls must present the configured shared secret.
+  if (!authorization) return true;
+  const expected = process.env.JARVIS_WORKER_SHARED_TOKEN?.trim() || '';
+  const supplied = authorization.replace(/^Bearer\s+/i, '').trim();
+  const expectedBytes = Buffer.from(expected);
+  const suppliedBytes = Buffer.from(supplied);
+  if (!expected || !/^Bearer\s+/i.test(authorization) ||
+      expectedBytes.length !== suppliedBytes.length ||
+      !timingSafeEqual(expectedBytes, suppliedBytes)) {
+    res.status(401).json({ error: 'Unauthorized worker request.' });
+    return false;
+  }
+  return true;
+}
+
 const marketDataHub = new MarketDataHub();
 const paperLedgerStore = new PaperLedgerStore();
 const httpServer = createServer(app);
@@ -1760,7 +1802,41 @@ app.post('/api/jarvis/analyze', async (req: Request, res: Response) => {
 
 // ---------- Ask Jarvis Interactive Research & Trading Chat ----------
 
+app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
+  if (!process.env.GEMINI_API_KEY) {
+    res.status(503).json({ error: 'Jarvis speech transcription is not configured.' });
+    return;
+  }
+  const mimeType = String(req.body?.mimeType || 'audio/wav').toLowerCase();
+  const audioBase64 = String(req.body?.audioBase64 || '');
+  if (mimeType !== 'audio/wav' || !audioBase64 ||
+      audioBase64.length > 1_200_000 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64)) {
+    res.status(400).json({ error: 'Send a valid WAV recording under the supported size limit.' });
+    return;
+  }
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [{
+        role: 'user',
+        parts: [
+          { text: 'Transcribe this voice recording accurately. Return only the words spoken. If there is no intelligible speech, return an empty response.' },
+          { inlineData: { mimeType, data: audioBase64 } },
+        ],
+      }],
+    });
+    res.json({ transcript: String(response.text || '').trim().slice(0, 1800) });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Speech transcription failed.';
+    console.error('[jarvis/transcribe] error:', message.slice(0, 300));
+    res.status(502).json({ error: 'Jarvis could not transcribe the audio.' });
+  }
+});
+
 app.post('/api/jarvis/chat', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
   if (!process.env.GEMINI_API_KEY) {
     res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.' });
     return;
@@ -1915,6 +1991,7 @@ function isQuotaError(msg: string): boolean {
 }
 
 app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
+  if (!authorizeOptionalJarvisWorker(req, res)) return;
   if (!process.env.GEMINI_API_KEY) {
     res.json({
       audioBase64: null,
@@ -1986,10 +2063,18 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
         },
       });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const audioPart = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
+      const base64Audio = audioPart?.inlineData?.data;
       if (base64Audio) {
+        const sourceMimeType = String(audioPart.inlineData?.mimeType || 'audio/pcm;rate=24000').toLowerCase();
+        const audioBytes = Buffer.from(base64Audio, 'base64');
+        const sampleRate = Number(sourceMimeType.match(/rate=(\d+)/)?.[1] || 24_000);
+        const channels = /stereo|channels=2/.test(sourceMimeType) ? 2 : 1;
+        const wavBytes = sourceMimeType.includes('wav')
+          ? audioBytes
+          : pcmToWavBuffer(audioBytes, sampleRate, channels);
         const payload = {
-          audioBase64: base64Audio,
+          audioBase64: wavBytes.toString('base64'),
           mimeType: 'audio/wav',
           model,
           voiceName,
