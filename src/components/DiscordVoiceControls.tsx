@@ -185,16 +185,16 @@ export const DiscordVoiceControls: React.FC = () => {
               </select>
             </label>
             <div className="flex flex-wrap items-end gap-2">
-              <button type="button" disabled={!selectedChannel || Boolean(busy)} onClick={() => void sendCommand('join', { channelId: selectedChannel })} className="inline-flex items-center gap-1.5 rounded-lg border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-3 py-2 text-xs font-semibold text-[#7CE8FF] disabled:opacity-40">
+              <button type="button" disabled={!workerOnline || !selectedChannel || Boolean(busy)} onClick={() => void sendCommand('join', { channelId: selectedChannel })} className="inline-flex items-center gap-1.5 rounded-lg border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-3 py-2 text-xs font-semibold text-[#7CE8FF] disabled:opacity-40">
                 <Phone className="h-3.5 w-3.5" /> Join
               </button>
-              <button type="button" disabled={!selectedChannel || Boolean(busy)} onClick={() => void sendCommand('listen_start', { channelId: selectedChannel })} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-[#06110C] disabled:opacity-40">
+              <button type="button" disabled={!workerOnline || !selectedChannel || Boolean(busy)} onClick={() => void sendCommand('listen_start', { channelId: selectedChannel })} className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-[#06110C] disabled:opacity-40">
                 <Mic className="h-3.5 w-3.5" /> Start listening
               </button>
-              <button type="button" disabled={!snapshot?.listening || Boolean(busy)} onClick={() => void sendCommand('listen_stop')} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs font-semibold text-rose-300 disabled:opacity-40">
+              <button type="button" disabled={!workerOnline || !snapshot?.listening || Boolean(busy)} onClick={() => void sendCommand('listen_stop')} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-xs font-semibold text-rose-300 disabled:opacity-40">
                 <MicOff className="h-3.5 w-3.5" /> Stop
               </button>
-              <button type="button" disabled={!snapshot?.connected || Boolean(busy)} onClick={() => void sendCommand('leave')} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 disabled:opacity-40">
+              <button type="button" disabled={!workerOnline || !snapshot?.connected || Boolean(busy)} onClick={() => void sendCommand('leave')} className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 disabled:opacity-40">
                 <PhoneOff className="h-3.5 w-3.5" /> Leave
               </button>
             </div>
@@ -220,7 +220,7 @@ export const DiscordVoiceControls: React.FC = () => {
               <span className="block text-xs font-semibold text-slate-200">Proactive voice comments</span>
               <span className="block text-[10px] text-slate-500">Off by default. When enabled, Jarvis may contribute without the wake phrase.</span>
             </span>
-            <input type="checkbox" checked={Boolean(snapshot?.proactive)} onChange={(event) => void sendCommand('proactive', { enabled: event.target.checked })} className="h-4 w-4 accent-[#00D4FF]" />
+            <input type="checkbox" disabled={!workerOnline || Boolean(busy)} checked={Boolean(snapshot?.proactive)} onChange={(event) => void sendCommand('proactive', { enabled: event.target.checked })} className="h-4 w-4 accent-[#00D4FF]" />
           </label>
 
           <div className="mt-3 rounded-lg border border-white/[0.07] bg-black/25 p-3">
