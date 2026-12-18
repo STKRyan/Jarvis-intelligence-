@@ -48,7 +48,7 @@ let voiceWorkerLastSeenAt = 0;
 
 function authorizedVoiceControl(req: Request): boolean {
   const expected = process.env.JARVIS_WORKER_SHARED_TOKEN || '';
-  const supplied = String(req.get('authorization') || '').replace(/^Bearer\\s+/i, '');
+  const supplied = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!expected || supplied.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
 }
@@ -119,7 +119,7 @@ app.post('/api/discord/voice/control/commands', (req: Request, res: Response) =>
     return;
   }
   const channelId = req.body?.channelId == null ? undefined : String(req.body.channelId);
-  if (['join', 'listen_start'].includes(action) && (!channelId || !/^\\d{17,20}$/.test(channelId))) {
+  if (['join', 'listen_start'].includes(action) && (!channelId || !/^\d{17,20}$/.test(channelId))) {
     res.status(400).json({ error: 'Select a valid Discord voice channel.' });
     return;
   }
