@@ -1889,6 +1889,49 @@ app.post('/api/jarvis/code', async (req: Request, res: Response) => {
   }
 });
 
+// ---------- Discord voice transcription endpoint (OpenAI Whisper) ----------
+app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.JARVIS_OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({ error: 'OPENAI_API_KEY is not configured for Discord voice transcription.' });
+    return;
+  }
+
+  const mimeType = String(req.body?.mimeType || 'audio/wav').split(';')[0].toLowerCase();
+  const allowedMimeTypes = new Set(['audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/webm']);
+  const audioBase64 = String(req.body?.audioBase64 || '');
+  if (!allowedMimeTypes.has(mimeType) || !/^[A-Za-z0-9+/]*={0,2}$/.test(audioBase64)) {
+    res.status(400).json({ error: 'A supported audio MIME type and base64 audio payload are required.' });
+    return;
+  }
+
+  const audio = Buffer.from(audioBase64, 'base64');
+  if (!audio.length || audio.length > 1_500_000) {
+    res.status(413).json({ error: 'Discord voice audio must be between 1 byte and 1.5 MB.' });
+    return;
+  }
+
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: mimeType }), 'jarvis-discord-voice.wav');
+    form.append('model', process.env.JARVIS_STT_MODEL || 'whisper-1');
+    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + apiKey },
+      body: form,
+      signal: AbortSignal.timeout(45_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error?.message || 'OpenAI speech transcription failed.');
+    const transcript = String(data.text || '').trim().slice(0, 1800);
+    res.json({ transcript, provider: 'openai-whisper', timestamp: Date.now() });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Discord voice transcription failed.';
+    console.error('[jarvis/transcribe] error:', message.slice(0, 250));
+    res.status(502).json({ error: 'Discord voice transcription is temporarily unavailable.' });
+  }
+});
+
 // ---------- Jarvis Voice Callout TTS (gemini-3.8-flash-lite-tts default + quota cooldowns) ----------
 
 const ttsModelCooldownUntil = new Map<string, number>();
@@ -2016,6 +2059,49 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
       } else {
         console.info(`[jarvis/tts] ${model} unavailable: ${msg.slice(0, 140)}`);
       }
+    }
+  }
+
+  // OpenAI speech is a server-side fallback when Gemini TTS is rate-limited.
+  // The voice worker consumes this audio directly; it never needs a browser audio session.
+  const openAiKey = process.env.OPENAI_API_KEY || process.env.JARVIS_OPENAI_API_KEY;
+  if (openAiKey) {
+    try {
+      const voice = process.env.JARVIS_OPENAI_TTS_VOICE || 'echo';
+      const response = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + openAiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.JARVIS_OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+          voice,
+          input: text,
+          instructions: (style + ' Speak in clear, composed British English with natural UK pronunciation; calm, precise, conversational delivery.').slice(0, 900),
+          response_format: 'mp3',
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(detail.slice(0, 220) || 'OpenAI speech synthesis failed.');
+      }
+      const audioBase64 = Buffer.from(await response.arrayBuffer()).toString('base64');
+      const payload = {
+        audioBase64,
+        mimeType: 'audio/mpeg',
+        model: process.env.JARVIS_OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+        voiceName: voice,
+        fallback: 'openai',
+      };
+      if (ttsClipCache.size >= TTS_CACHE_MAX) {
+        const oldestKey = ttsClipCache.keys().next().value;
+        if (oldestKey) ttsClipCache.delete(oldestKey);
+      }
+      ttsClipCache.set(cacheKey, payload);
+      res.json(payload);
+      return;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'OpenAI TTS fallback failed.';
+      console.error('[jarvis/tts] OpenAI fallback unavailable:', message.slice(0, 220));
     }
   }
 
