@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Buffer } from 'node:buffer';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -30,6 +31,112 @@ app.use(express.json({
     (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   },
 }));
+
+// ---------- Secure Discord voice control bridge (website <-> background worker) ----------
+type VoiceControlCommand = {
+  id: string;
+  action: 'join' | 'listen_start' | 'listen_stop' | 'leave' | 'proactive';
+  channelId?: string;
+  enabled?: boolean;
+  createdAt: number;
+};
+
+const voiceControlQueue: VoiceControlCommand[] = [];
+const voiceControlResults: Array<Record<string, unknown>> = [];
+let voiceControlSnapshot: Record<string, unknown> | null = null;
+let voiceWorkerLastSeenAt = 0;
+
+function authorizedVoiceControl(req: Request): boolean {
+  const expected = process.env.JARVIS_WORKER_SHARED_TOKEN || '';
+  const supplied = String(req.get('authorization') || '').replace(/^Bearer\\s+/i, '');
+  if (!expected || supplied.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+}
+
+function requireVoiceControl(req: Request, res: Response): boolean {
+  if (authorizedVoiceControl(req)) return true;
+  res.status(401).json({ error: 'Owner voice-control authentication required.' });
+  return false;
+}
+
+// Worker-only long-poll endpoint. The background worker initiates this request;
+// Render background workers do not need an inbound public port.
+app.get('/api/discord/voice/worker/poll', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  const commands = voiceControlQueue.splice(0, 10);
+  res.json({ commands, serverTime: Date.now() });
+});
+
+app.post('/api/discord/voice/worker/status', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  const snapshot = req.body?.snapshot;
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    res.status(400).json({ error: 'A voice worker status snapshot is required.' });
+    return;
+  }
+  voiceControlSnapshot = snapshot as Record<string, unknown>;
+  res.json({ accepted: true });
+});
+
+app.post('/api/discord/voice/worker/result', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  if (req.body?.snapshot && typeof req.body.snapshot === 'object' && !Array.isArray(req.body.snapshot)) {
+    voiceControlSnapshot = req.body.snapshot as Record<string, unknown>;
+  }
+  voiceControlResults.unshift({
+    commandId: String(req.body?.commandId || ''),
+    action: String(req.body?.action || ''),
+    result: req.body?.result ?? null,
+    error: req.body?.error ? String(req.body.error).slice(0, 300) : null,
+    completedAt: Date.now(),
+  });
+  voiceControlResults.splice(20);
+  res.json({ accepted: true });
+});
+
+// Owner browser controls use the same existing shared secret already present on both
+// Render services. The secret is never embedded in the client bundle or returned by this API.
+app.get('/api/discord/voice/control/status', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  res.json({
+    workerOnline: Date.now() - voiceWorkerLastSeenAt < 15_000,
+    workerLastSeenAt: voiceWorkerLastSeenAt || null,
+    snapshot: voiceControlSnapshot,
+    results: voiceControlResults.slice(0, 8),
+    pendingCommands: voiceControlQueue.length,
+  });
+});
+
+app.post('/api/discord/voice/control/commands', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  const action = String(req.body?.action || '');
+  const allowed = new Set(['join', 'listen_start', 'listen_stop', 'leave', 'proactive']);
+  if (!allowed.has(action)) {
+    res.status(400).json({ error: 'Unsupported voice control action.' });
+    return;
+  }
+  const channelId = req.body?.channelId == null ? undefined : String(req.body.channelId);
+  if (['join', 'listen_start'].includes(action) && (!channelId || !/^\\d{17,20}$/.test(channelId))) {
+    res.status(400).json({ error: 'Select a valid Discord voice channel.' });
+    return;
+  }
+  if (voiceControlQueue.length >= 20) {
+    res.status(429).json({ error: 'Voice control queue is busy. Try again shortly.' });
+    return;
+  }
+  const command: VoiceControlCommand = {
+    id: randomUUID(),
+    action: action as VoiceControlCommand['action'],
+    ...(channelId ? { channelId } : {}),
+    ...(action === 'proactive' ? { enabled: req.body?.enabled === true } : {}),
+    createdAt: Date.now(),
+  };
+  voiceControlQueue.push(command);
+  res.status(202).json({ accepted: true, commandId: command.id, queued: voiceControlQueue.length });
+});
 
 // Shared Gemini client (uses gemini-4-hydrogen with ThinkingLevel.HIGH)
 const ai = new GoogleGenAI({
