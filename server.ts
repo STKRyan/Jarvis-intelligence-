@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { Buffer } from 'node:buffer';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -30,6 +31,112 @@ app.use(express.json({
     (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
   },
 }));
+
+// ---------- Secure Discord voice control bridge (website <-> background worker) ----------
+type VoiceControlCommand = {
+  id: string;
+  action: 'join' | 'listen_start' | 'listen_stop' | 'leave' | 'proactive';
+  channelId?: string;
+  enabled?: boolean;
+  createdAt: number;
+};
+
+const voiceControlQueue: VoiceControlCommand[] = [];
+const voiceControlResults: Array<Record<string, unknown>> = [];
+let voiceControlSnapshot: Record<string, unknown> | null = null;
+let voiceWorkerLastSeenAt = 0;
+
+function authorizedVoiceControl(req: Request): boolean {
+  const expected = process.env.JARVIS_WORKER_SHARED_TOKEN || '';
+  const supplied = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!expected || supplied.length !== expected.length) return false;
+  return timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+}
+
+function requireVoiceControl(req: Request, res: Response): boolean {
+  if (authorizedVoiceControl(req)) return true;
+  res.status(401).json({ error: 'Owner voice-control authentication required.' });
+  return false;
+}
+
+// Worker-only long-poll endpoint. The background worker initiates this request;
+// Render background workers do not need an inbound public port.
+app.get('/api/discord/voice/worker/poll', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  const commands = voiceControlQueue.splice(0, 10);
+  res.json({ commands, serverTime: Date.now() });
+});
+
+app.post('/api/discord/voice/worker/status', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  const snapshot = req.body?.snapshot;
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    res.status(400).json({ error: 'A voice worker status snapshot is required.' });
+    return;
+  }
+  voiceControlSnapshot = snapshot as Record<string, unknown>;
+  res.json({ accepted: true });
+});
+
+app.post('/api/discord/voice/worker/result', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  voiceWorkerLastSeenAt = Date.now();
+  if (req.body?.snapshot && typeof req.body.snapshot === 'object' && !Array.isArray(req.body.snapshot)) {
+    voiceControlSnapshot = req.body.snapshot as Record<string, unknown>;
+  }
+  voiceControlResults.unshift({
+    commandId: String(req.body?.commandId || ''),
+    action: String(req.body?.action || ''),
+    result: req.body?.result ?? null,
+    error: req.body?.error ? String(req.body.error).slice(0, 300) : null,
+    completedAt: Date.now(),
+  });
+  voiceControlResults.splice(20);
+  res.json({ accepted: true });
+});
+
+// Owner browser controls use the same existing shared secret already present on both
+// Render services. The secret is never embedded in the client bundle or returned by this API.
+app.get('/api/discord/voice/control/status', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  res.json({
+    workerOnline: Date.now() - voiceWorkerLastSeenAt < 15_000,
+    workerLastSeenAt: voiceWorkerLastSeenAt || null,
+    snapshot: voiceControlSnapshot,
+    results: voiceControlResults.slice(0, 8),
+    pendingCommands: voiceControlQueue.length,
+  });
+});
+
+app.post('/api/discord/voice/control/commands', (req: Request, res: Response) => {
+  if (!requireVoiceControl(req, res)) return;
+  const action = String(req.body?.action || '');
+  const allowed = new Set(['join', 'listen_start', 'listen_stop', 'leave', 'proactive']);
+  if (!allowed.has(action)) {
+    res.status(400).json({ error: 'Unsupported voice control action.' });
+    return;
+  }
+  const channelId = req.body?.channelId == null ? undefined : String(req.body.channelId);
+  if (['join', 'listen_start'].includes(action) && (!channelId || !/^\d{17,20}$/.test(channelId))) {
+    res.status(400).json({ error: 'Select a valid Discord voice channel.' });
+    return;
+  }
+  if (voiceControlQueue.length >= 20) {
+    res.status(429).json({ error: 'Voice control queue is busy. Try again shortly.' });
+    return;
+  }
+  const command: VoiceControlCommand = {
+    id: randomUUID(),
+    action: action as VoiceControlCommand['action'],
+    ...(channelId ? { channelId } : {}),
+    ...(action === 'proactive' ? { enabled: req.body?.enabled === true } : {}),
+    createdAt: Date.now(),
+  };
+  voiceControlQueue.push(command);
+  res.status(202).json({ accepted: true, commandId: command.id, queued: voiceControlQueue.length });
+});
 
 // Shared Gemini client (uses gemini-4-hydrogen with ThinkingLevel.HIGH)
 const ai = new GoogleGenAI({
@@ -1889,6 +1996,49 @@ app.post('/api/jarvis/code', async (req: Request, res: Response) => {
   }
 });
 
+// ---------- Discord voice transcription endpoint (OpenAI Whisper) ----------
+app.post('/api/jarvis/transcribe', async (req: Request, res: Response) => {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.JARVIS_OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(503).json({ error: 'OPENAI_API_KEY is not configured for Discord voice transcription.' });
+    return;
+  }
+
+  const mimeType = String(req.body?.mimeType || 'audio/wav').split(';')[0].toLowerCase();
+  const allowedMimeTypes = new Set(['audio/wav', 'audio/x-wav', 'audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/webm']);
+  const audioBase64 = String(req.body?.audioBase64 || '');
+  if (!allowedMimeTypes.has(mimeType) || !/^[A-Za-z0-9+/]*={0,2}$/.test(audioBase64)) {
+    res.status(400).json({ error: 'A supported audio MIME type and base64 audio payload are required.' });
+    return;
+  }
+
+  const audio = Buffer.from(audioBase64, 'base64');
+  if (!audio.length || audio.length > 1_500_000) {
+    res.status(413).json({ error: 'Discord voice audio must be between 1 byte and 1.5 MB.' });
+    return;
+  }
+
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: mimeType }), 'jarvis-discord-voice.wav');
+    form.append('model', process.env.JARVIS_STT_MODEL || 'whisper-1');
+    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + apiKey },
+      body: form,
+      signal: AbortSignal.timeout(45_000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error?.message || 'OpenAI speech transcription failed.');
+    const transcript = String(data.text || '').trim().slice(0, 1800);
+    res.json({ transcript, provider: 'openai-whisper', timestamp: Date.now() });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Discord voice transcription failed.';
+    console.error('[jarvis/transcribe] error:', message.slice(0, 250));
+    res.status(502).json({ error: 'Discord voice transcription is temporarily unavailable.' });
+  }
+});
+
 // ---------- Jarvis Voice Callout TTS (gemini-3.8-flash-lite-tts default + quota cooldowns) ----------
 
 const ttsModelCooldownUntil = new Map<string, number>();
@@ -2016,6 +2166,49 @@ app.post('/api/jarvis/tts', async (req: Request, res: Response) => {
       } else {
         console.info(`[jarvis/tts] ${model} unavailable: ${msg.slice(0, 140)}`);
       }
+    }
+  }
+
+  // OpenAI speech is a server-side fallback when Gemini TTS is rate-limited.
+  // The voice worker consumes this audio directly; it never needs a browser audio session.
+  const openAiKey = process.env.OPENAI_API_KEY || process.env.JARVIS_OPENAI_API_KEY;
+  if (openAiKey) {
+    try {
+      const voice = process.env.JARVIS_OPENAI_TTS_VOICE || 'echo';
+      const response = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + openAiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.JARVIS_OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+          voice,
+          input: text,
+          instructions: (style + ' Speak in clear, composed British English with natural UK pronunciation; calm, precise, conversational delivery.').slice(0, 900),
+          response_format: 'mp3',
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(detail.slice(0, 220) || 'OpenAI speech synthesis failed.');
+      }
+      const audioBase64 = Buffer.from(await response.arrayBuffer()).toString('base64');
+      const payload = {
+        audioBase64,
+        mimeType: 'audio/mpeg',
+        model: process.env.JARVIS_OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+        voiceName: voice,
+        fallback: 'openai',
+      };
+      if (ttsClipCache.size >= TTS_CACHE_MAX) {
+        const oldestKey = ttsClipCache.keys().next().value;
+        if (oldestKey) ttsClipCache.delete(oldestKey);
+      }
+      ttsClipCache.set(cacheKey, payload);
+      res.json(payload);
+      return;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'OpenAI TTS fallback failed.';
+      console.error('[jarvis/tts] OpenAI fallback unavailable:', message.slice(0, 220));
     }
   }
 

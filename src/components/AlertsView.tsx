@@ -9,6 +9,7 @@ import {
 } from '../types/jarvis';
 import { formatUsd } from '../lib/marketEngine';
 import { JarvisDeliveryTone, JarvisVoiceName, VoicePlaybackStatus } from '../lib/voice';
+import { DiscordVoiceControls } from './DiscordVoiceControls';
 
 const VOICE_PERSONAS: Array<{ id: JarvisVoiceName; label: string; desc: string }> = [
   { id: 'Charon', label: 'Charon', desc: 'Deep Calm Baritone' },
@@ -100,6 +101,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
+      <DiscordVoiceControls />
       <div className="space-y-6 lg:col-span-7">
         {/* Create price alert */}
         <form
